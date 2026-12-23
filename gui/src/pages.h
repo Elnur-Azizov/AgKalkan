@@ -177,6 +177,7 @@ private:
     std::vector<agk::NetInterface> interfaces_;
     QComboBox* iface_;
     QSpinBox* duration_;
+    QComboBox* method_ = nullptr; // yalnızca Npcap kuruluysa gösterilir
     QPushButton* start_;
     QPushButton* stop_;
     QLabel* engine_;

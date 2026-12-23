@@ -28,7 +28,7 @@ public:
     explicit LiveCapture(QObject* parent = nullptr);
     ~LiveCapture() override;
 
-    QString start(const agk::NetInterface& itf, int durationSec); // hata metni ya da boş
+    QString start(const agk::NetInterface& itf, int durationSec, const QString& engine = "auto"); // hata metni ya da boş
     void stop();
     bool running() const { return active_; }
     QString outputFile() const { return outFile_; }
@@ -46,6 +46,7 @@ private:
 
     agk::NetInterface itf_;
     int duration_ = 0;
+    QString engine_ = "auto";
     bool active_ = false;
     bool elevated_ = false;
     bool stopping_ = false;

@@ -28,6 +28,9 @@ public:
     void refreshInterfaces();
     void startScan();
     bool scanning() const;
+#ifdef AGK_DEV_SCREENSHOTS
+    void devCheckFirst();
+#endif
 
 private:
     void addRow(const agk::LanDevice& d);

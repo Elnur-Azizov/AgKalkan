@@ -98,7 +98,6 @@ private:
     std::vector<agk::IpAddr> localAddresses_;
     QTimer liveTimer_;
     int liveTicks_ = 0;
-    size_t liveConversations_ = 0;
     size_t liveAlerts_ = 0;
 
     ResultPtr result_;

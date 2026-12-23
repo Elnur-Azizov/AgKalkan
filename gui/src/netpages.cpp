@@ -1,6 +1,7 @@
 #include "netpages.h"
 
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -236,6 +237,20 @@ void DevicesPage::checkPorts()
         return out;
     }));
 }
+
+#ifdef AGK_DEV_SCREENSHOTS
+void DevicesPage::devCheckFirst()
+{
+    for (int r = 0; r < table_->rowCount(); ++r)
+    {
+        table_->selectRow(r);
+        checkPorts();
+        while (portWatcher_->isRunning()) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QCoreApplication::processEvents();
+    }
+    table_->selectRow(0);
+}
+#endif
 
 // ===================================================================== Apps
 

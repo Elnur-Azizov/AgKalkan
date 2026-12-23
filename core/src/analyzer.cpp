@@ -87,7 +87,6 @@ void LiveSession::attachProcesses(const std::vector<AppConnection>& conns, const
     for (; seenConversations_ < cv.size(); ++seenConversations_)
         if (cv[seenConversations_].l4 == Proto::TCP || cv[seenConversations_].l4 == Proto::UDP)
             unresolved_.push_back(seenConversations_);
-    if (unresolved_.empty()) return;
     std::map<std::pair<int, uint16_t>, const AppConnection*> byPort;
     for (const auto& c : conns)
         if (!c.process.empty())
@@ -95,6 +94,10 @@ void LiveSession::attachProcesses(const std::vector<AppConnection>& conns, const
             auto& slot = byPort[{static_cast<int>(c.l4), c.localPort}];
             if (!slot || slot->remote.empty()) slot = &c;
         }
+    const auto now = std::chrono::steady_clock::now();
+    for (const auto& kv : byPort) owners_[kv.first] = {kv.second->process, now};
+    for (auto it = owners_.begin(); it != owners_.end();)
+        it = now - it->second.seen > std::chrono::seconds(10) ? owners_.erase(it) : std::next(it);
     std::vector<size_t> rest;
     for (size_t i : unresolved_)
     {
@@ -102,8 +105,8 @@ void LiveSession::attachProcesses(const std::vector<AppConnection>& conns, const
         const bool aLocal = std::find(local.begin(), local.end(), c.a) != local.end();
         const bool bLocal = std::find(local.begin(), local.end(), c.b) != local.end();
         if (!aLocal && !bLocal) continue; // bu bilgisayara ait değil
-        auto it = byPort.find({static_cast<int>(c.l4), aLocal ? c.portA : c.portB});
-        if (it != byPort.end()) c.process = it->second->process;
+        auto it = owners_.find({static_cast<int>(c.l4), aLocal ? c.portA : c.portB});
+        if (it != owners_.end()) c.process = it->second.process;
         else if (rest.size() < 5000) rest.push_back(i);
     }
     unresolved_.swap(rest);

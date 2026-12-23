@@ -832,6 +832,17 @@ CapturePage::CapturePage(QWidget* parent) : QWidget(parent)
     g->addWidget(refresh, 0, 2);
     g->addWidget(new QLabel("Süre", form), 1, 0);
     g->addWidget(duration_, 1, 1, Qt::AlignLeft);
+#ifdef Q_OS_WIN
+    if (npcapAvailable())
+    {
+        method_ = new QComboBox(form);
+        method_->addItem("Npcap", "auto");
+        method_->addItem("Windows Paket İzleyicisi (yönetici izni ister)", "windows");
+        g->addWidget(new QLabel("Yöntem", form), 2, 0);
+        g->addWidget(method_, 2, 1);
+        connect(method_, &QComboBox::currentIndexChanged, this, &CapturePage::updateEngineNote);
+    }
+#endif
     g->setColumnStretch(1, 1);
     form->body()->addLayout(g);
     auto* btns = new QHBoxLayout();
@@ -867,6 +878,7 @@ CapturePage::CapturePage(QWidget* parent) : QWidget(parent)
     bar_->setRange(0, 100);
     bar_->setValue(0);
     live->body()->addWidget(bar_);
+    live->body()->addWidget(mutedLabel("Saniye başına veri (KB)", live));
     chart_ = new TimelineChart(live);
     chart_->setMinimumHeight(160);
     live->body()->addWidget(chart_, 1);
@@ -905,7 +917,7 @@ NetInterface CapturePage::currentInterface() const
 void CapturePage::updateEngineNote()
 {
 #ifdef Q_OS_WIN
-    engine_->setText(npcapAvailable()
+    engine_->setText(method_ && method_->currentData().toString() == "auto"
                          ? "Bilgisayarınızda Npcap bulundu, yakalama onunla yapılacak."
                          : "Ek program gerekmez: yakalama, Windows'un kendi paket izleme bileşeniyle yapılır. Başlattığınızda "
                            "Windows yönetici izni ister.");
@@ -964,7 +976,7 @@ void CapturePage::startCapture()
     status_->setText("Başlatılıyor…");
     bar_->setRange(0, durationSet_ > 0 ? 100 : 0);
     setRunning(true);
-    QString err = cap_->start(currentInterface(), durationSet_);
+    QString err = cap_->start(currentInterface(), durationSet_, method_ ? method_->currentData().toString() : "auto");
     if (!err.isEmpty())
     {
         setRunning(false);
@@ -988,5 +1000,6 @@ void CapturePage::setRunning(bool on)
     stop_->setEnabled(on);
     iface_->setEnabled(!on);
     duration_->setEnabled(!on);
+    if (method_) method_->setEnabled(!on);
     if (!on) bar_->setRange(0, 100);
 }

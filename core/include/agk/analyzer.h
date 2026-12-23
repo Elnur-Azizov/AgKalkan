@@ -1,5 +1,7 @@
 #pragma once
 
+#include <map>
+#include <chrono>
 #include <atomic>
 #include <filesystem>
 #include <functional>
@@ -87,6 +89,13 @@ private:
     RawPacket raw_;
     bool open_ = false;
     std::vector<size_t> unresolved_;
+    struct Owner
+    {
+        std::string process;
+        std::chrono::steady_clock::time_point seen;
+    };
+    // Paketler gecikmeli geldiğinden, kısa süren bağlantıların sahibi bir süre hatırlanır.
+    std::map<std::pair<int, uint16_t>, Owner> owners_;
     size_t seenConversations_ = 0;
 };
 

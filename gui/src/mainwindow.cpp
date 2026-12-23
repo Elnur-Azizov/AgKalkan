@@ -340,7 +340,7 @@ void MainWindow::beginLive(const QString& file, const NetInterface& itf)
     live_ = std::make_unique<LiveSession>(toPath(file), opt);
     localAddresses_ = itf.addresses;
     liveTicks_ = 0;
-    liveConversations_ = liveAlerts_ = 0;
+    liveAlerts_ = 0;
     pendingFile_ = file;
     setResult(live_->result());
     openBtn_->setEnabled(false);
@@ -355,13 +355,8 @@ void MainWindow::liveTick()
     if (!live_) return;
     ++liveTicks_;
     live_->pump(80);
-    // Kısa süren bağlantıların sahibini kaçırmamak için yeni konuşma görülünce hemen eşle.
-    const size_t conv = result_->stats.conversations().size();
-    if (conv != liveConversations_ || liveTicks_ % 8 == 0)
-    {
-        liveConversations_ = conv;
-        live_->attachProcesses(listConnections(), localAddresses_);
-    }
+    // Kısa süren bağlantıların sahibini kaçırmamak için her seferinde bakılır.
+    live_->attachProcesses(listConnections(), localAddresses_);
     if (current_ == PagePackets) packets_->refreshLive();
     if (liveTicks_ % 4 == 0) capture_->setRate(result_->stats);
     if (liveTicks_ % 8 == 0)
@@ -638,21 +633,56 @@ void MainWindow::devScreenshots(const QString& dir)
     const char* names[] = {"overview", "alerts", "packets", "conversations", "stats", "capture", "apps", "devices"};
     if (qEnvironmentVariableIsSet("AGK_DEV_LIVE"))
     {
+        resize(1320, 880);
+        if (qEnvironmentVariableIsSet("AGK_DEV_FRAMES"))
+        {
+            int n = 0;
+            auto film = [&](int ms) {
+                for (int t = 0; t < ms; t += 250)
+                {
+                    wait(200);
+                    grab().save(QString("%1/f_%2.png").arg(dir).arg(n++, 4, 10, QChar('0')));
+                }
+            };
+            film(1500);
+            startLive();
+            film(9000);
+            switchTo(PageApps);
+            film(4500);
+            switchTo(PageOverview);
+            film(4000);
+            switchTo(PageAlerts);
+            film(4000);
+            switchTo(PageDevices);
+            film(700);
+            devices_->startScan();
+            film(5500);
+            capture_->stopCapture();
+            wait(1500);
+            return;
+        }
         startLive();
-        wait(6000);
-        for (int i : {int(PageCapture), int(PageApps), int(PagePackets), int(PageConversations), int(PageOverview)})
+        wait(16000);
+        for (int i : {int(PageCapture), int(PageApps), int(PageConversations), int(PageOverview), int(PageAlerts)})
         {
             switchTo(i);
             wait(2600);
             grab().save(QString("%1/live_%2.png").arg(dir, names[i]));
         }
-        capture_->stopCapture();
-        wait(2500);
-        grab().save(dir + "/live_done.png");
         switchTo(PageDevices);
         devices_->startScan();
-        wait(20000);
+        wait(9000);
+        devices_->devCheckFirst();
+        wait(3000);
         grab().save(dir + "/live_devices.png");
+        capture_->stopCapture();
+        wait(2500);
+        setDark(true);
+        switchTo(PagePackets);
+        packets_->setFilterText("http");
+        packets_->goToPacket(1);
+        wait(600);
+        grab().save(dir + "/live_packets_dark.png");
         return;
     }
     while (watcher_->isRunning()) QApplication::processEvents(QEventLoop::AllEvents, 50);

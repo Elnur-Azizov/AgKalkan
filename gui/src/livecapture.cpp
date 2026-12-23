@@ -41,11 +41,12 @@ QString LiveCapture::outputDir()
     return dir;
 }
 
-QString LiveCapture::start(const NetInterface& itf, int durationSec)
+QString LiveCapture::start(const NetInterface& itf, int durationSec, const QString& engine)
 {
     if (active_) return "Yakalama zaten sürüyor.";
     itf_ = itf;
     duration_ = durationSec;
+    engine_ = engine;
     stopping_ = false;
     clockStarted_ = false;
     QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss");
@@ -57,7 +58,7 @@ QString LiveCapture::start(const NetInterface& itf, int durationSec)
     QFile::remove(stopFile_);
     QFile::remove(statusFile_);
 #ifdef Q_OS_WIN
-    const bool elevate = !npcapAvailable() && !isElevated();
+    const bool elevate = (engine_ == "windows" || !npcapAvailable()) && !isElevated();
 #else
     const bool elevate = !isElevated();
 #endif
@@ -81,6 +82,7 @@ QString LiveCapture::launch(bool elevated)
     QStringList args{"capture", "-i", QString::fromStdString(itf_.id), "-w", QDir::toNativeSeparators(outFile_),
                      "--stop-file", QDir::toNativeSeparators(stopFile_), "--status-file", QDir::toNativeSeparators(statusFile_),
                      "--parent-pid", QString::number(QCoreApplication::applicationPid())};
+    if (engine_ != "auto") args << "--engine" << engine_;
     if (duration_ > 0) args << "-t" << QString::number(duration_);
 #ifdef Q_OS_WIN
     if (process_) CloseHandle(process_);

@@ -14,7 +14,7 @@ const char* engineName(CaptureEngine e)
     switch (e)
     {
     case CaptureEngine::Npcap: return "Npcap";
-    case CaptureEngine::Windows: return "Windows Packet Monitor";
+    case CaptureEngine::Windows: return "Windows Paket İzleyicisi";
     case CaptureEngine::Raw: return "Ham soket (yalnızca IPv4)";
     case CaptureEngine::Linux: return "AF_PACKET";
     default: return "Otomatik";
