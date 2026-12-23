@@ -1,4 +1,4 @@
-; Inno Setup betiği - packaging\build_windows.bat tarafından çağrılır
+﻿; Inno Setup betiği - packaging\build_windows.bat tarafından çağrılır
 #define AppName "AgKalkan"
 #define AppVersion "2.0.0"
 #define AppPublisher "Elnur Azizov"
@@ -18,6 +18,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
+; Yönetici izni istemeden, yalnızca geçerli kullanıcıya kurulur
+PrivilegesRequired=lowest
 LicenseFile=..\LICENSE
 
 [Languages]

@@ -61,7 +61,11 @@ gui/    Qt 6 Widgets arayüzü (model/view, QtConcurrent, QProcess + dumpcap)
 tests/  bağımsız test çalıştırıcı + sentetik pcap/pcapng üretici
 ```
 
-## Derleme
+## Kurulum (Windows)
+
+[Releases](https://github.com/Elnur-Azizov/AgKalkan/releases/latest) sayfasından `AgKalkan-2.0.0-kurulum.exe` dosyasını indirip çalıştırın. Qt veya Visual Studio gerekmez. Dosya imzalı olmadığı için SmartScreen uyarı gösterebilir (*Ek bilgi → Yine de çalıştır*). Canlı yakalama için Wireshark (Npcap ile) kurulu olmalıdır.
+
+## Kaynaktan derleme
 
 ### Windows (Visual Studio 2022 + Qt 6)
 
