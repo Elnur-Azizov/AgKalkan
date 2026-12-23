@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux-core:
+    name: Linux - çekirdek, CLI ve testler (ASan/UBSan)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derle
+        run: |
+          cmake -S . -B build -DAGK_BUILD_GUI=OFF -DAGK_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build -j
+      - name: Testler
+        run: ctest --test-dir build --output-on-failure
+      - name: Örnek yakalamayı analiz et
+        run: ./build/agkalkan-cli samples/demo_saldirilar.pcapng --out reports
+
+  linux-gui:
+    name: Linux - Qt arayüzü derlemesi
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Qt kur
+        run: sudo apt-get update && sudo apt-get install -y qt6-base-dev libgl1-mesa-dev
+      - name: Derle
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j
+
+  windows:
+    name: Windows - MSVC + Qt 6
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Derle
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Paketle
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/gui/AgKalkan.exe dist/
+          Copy-Item build/agkalkan-cli.exe dist/
+          windeployqt --release --no-translations --no-opengl-sw dist/AgKalkan.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgKalkan-windows
+          path: dist/

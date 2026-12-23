@@ -1,0 +1,18 @@
+# derleme çıktıları
+/build*/
+/out/
+/.vs/
+/.vscode/
+CMakeUserPresets.json
+*.user
+/dist/
+/packaging/Output/
+
+# yakalama dosyaları gerçek ağ trafiği içerebilir; yalnızca samples/ paylaşılır
+*.pcap
+*.pcapng
+*.cap
+!samples/*.pcapng
+
+# rapor çıktıları
+/reports/
