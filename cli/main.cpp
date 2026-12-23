@@ -148,6 +148,7 @@ int netCommand(const std::string& cmd, const std::vector<Arg>& args)
             std::cout << d.ip.toString() << "  " << macToString(d.mac) << "  "
                       << (d.vendor.empty() ? (macIsRandomized(d.mac) ? "(rastgele MAC)" : "?") : d.vendor) << "  " << d.hostname
                       << (d.isGateway ? "  [ağ geçidi]" : "") << (d.isSelf ? "  [bu bilgisayar]" : "");
+            if (d.addresses > 4) std::cout << "  [" << d.addresses << " adrese yanıt veriyor]";
             if (ports)
                 for (uint16_t p : checkCommonPorts(d.ip, &g_stop)) std::cout << "  " << p << "/" << commonPortName(p);
             std::cout << "\n";

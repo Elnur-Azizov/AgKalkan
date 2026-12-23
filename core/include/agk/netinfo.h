@@ -55,6 +55,7 @@ struct LanDevice
     std::string vendor;
     bool isGateway = false;
     bool isSelf = false;
+    int addresses = 1; // aynı MAC adresinin yanıt verdiği IP sayısı (vekil ARP)
 };
 struct ScanProgress
 {

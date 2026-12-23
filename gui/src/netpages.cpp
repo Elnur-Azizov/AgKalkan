@@ -132,6 +132,7 @@ QString DevicesPage::deviceKind(const LanDevice& d) const
 {
     if (d.isSelf) return "Bu bilgisayar";
     if (d.isGateway) return "Ağ geçidi (modem)";
+    if (d.addresses > 4) return QString("%1 adrese yanıt veriyor").arg(d.addresses);
     if (!firstScan_ && !known_.contains(str(macToString(d.mac)))) return "Yeni cihaz";
     return "";
 }
@@ -152,7 +153,8 @@ void DevicesPage::startScan()
     iface_->setEnabled(false);
     status_->setText("Cihazlar aranıyor…");
     auto cancel = cancel_;
-    watcher_->setFuture(QtConcurrent::run([this, itf, cancel]() -> QString {
+    auto out = scanned_ = std::make_shared<std::vector<LanDevice>>();
+    watcher_->setFuture(QtConcurrent::run([this, itf, cancel, out]() -> QString {
         ScanProgress cb;
         cb.found = [this](const LanDevice& d) { QMetaObject::invokeMethod(this, [this, d] { addRow(d); }, Qt::QueuedConnection); };
         cb.progress = [this](int done, int total) {
@@ -161,8 +163,7 @@ void DevicesPage::startScan()
                 bar_->setValue(done);
             }, Qt::QueuedConnection);
         };
-        std::vector<LanDevice> out;
-        return str(scanLan(itf, cb, cancel.get(), out));
+        return str(scanLan(itf, cb, cancel.get(), *out));
     }));
 }
 
@@ -191,6 +192,10 @@ void DevicesPage::onFinished()
     QString err = watcher_->result();
     bar_->hide();
     scan_->setText("Ağı tara");
+    // Aynı MAC'li adresler birleştirilmiş son listeyi göster.
+    table_->setRowCount(0);
+    devices_.clear();
+    for (const auto& d : *scanned_) addRow(d);
     iface_->setEnabled(true);
     table_->setSortingEnabled(true);
     table_->sortByColumn(DevIp, Qt::AscendingOrder);

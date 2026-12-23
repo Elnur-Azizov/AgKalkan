@@ -129,7 +129,9 @@ QLineEdit, QComboBox, QSpinBox { background: %SURFACE%; border: 1px solid %BORDE
     padding: 5px 8px; selection-background-color: %ACCENT%; selection-color: %ACCENTTEXT%; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: %ACCENT%; }
 QLineEdit[invalid="true"] { border-color: #d92d20; }
-QComboBox::drop-down { border: 0; width: 18px; }
+QComboBox { padding-right: 26px; }
+QComboBox::drop-down { border: 0; width: 26px; }
+QComboBox::down-arrow { image: url(:/chevron.png); width: 12px; height: 12px; }
 QComboBox QAbstractItemView { background: %SURFACE%; border: 1px solid %BORDER%; selection-background-color: %SELECTION%;
     selection-color: %TEXT%; }
 QCheckBox { spacing: 6px; }

@@ -19,6 +19,7 @@ if(WIN32)
 endif()
 
 qt_add_executable(AgKalkan WIN32 ${AGK_GUI_SOURCES})
+qt_add_resources(AgKalkan "simgeler" PREFIX "/" BASE resources FILES resources/chevron.png)
 target_link_libraries(AgKalkan PRIVATE agkalkan_core Qt6::Widgets Qt6::Concurrent)
 set_target_properties(AgKalkan PROPERTIES OUTPUT_NAME "AgKalkan")
 

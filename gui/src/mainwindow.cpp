@@ -62,7 +62,7 @@ const PageInfo kPages[] = {
     {"Paketler", "Paketler", "Tüm paketler, katman ayrıntısı ve ham bayt görünümü"},
     {"Konuşmalar", "Konuşmalar", "Uç noktalar arasındaki akışlar (5'li demet)"},
     {"İstatistikler", "İstatistikler", "Adresler, servisler, alan adları ve protokoller"},
-    {"Canlı yakalama", "Canlı yakalama", "Ağ trafiğini anlık olarak izleyin; sonuçlar diğer sayfalarda canlı güncellenir"},
+    {"Canlı yakalama", "Canlı yakalama", "Ağ trafiğini anlık olarak izleyin"},
     {"Uygulamalar", "Uygulamalar", "Hangi uygulama nereye bağlanıyor?"},
     {"Ağdaki cihazlar", "Ağdaki cihazlar", "Aynı ağa bağlı cihazlar ve üreticileri"},
 };
@@ -197,7 +197,10 @@ QWidget* MainWindow::buildSidebar()
         b->setObjectName("NavButton");
         b->setCheckable(true);
         b->setCursor(Qt::PointingHandCursor);
-        connect(b, &QPushButton::clicked, this, [this, page] { switchTo(page); });
+        connect(b, &QPushButton::toggled, this, [this, page](bool on) {
+            if (on && current_ != page) switchTo(page);            // klavye ve ekran okuyucu da bunu kullanır
+            else if (!on && current_ == page) nav_[page]->setChecked(true);
+        });
         nav_[page] = b;
         l->addWidget(b);
     };
@@ -360,6 +363,7 @@ void MainWindow::liveTick()
         live_->attachProcesses(listConnections(), localAddresses_);
     }
     if (current_ == PagePackets) packets_->refreshLive();
+    if (liveTicks_ % 4 == 0) capture_->setRate(result_->stats);
     if (liveTicks_ % 8 == 0)
     {
         live_->updateAlerts();
@@ -393,6 +397,7 @@ void MainWindow::endLive(bool ok)
     if (!live_) return;
     liveTimer_.stop();
     while (live_->pump(200) > 0) {}
+    capture_->setRate(result_->stats, true);
     live_->attachProcesses(listConnections(), localAddresses_);
     live_->updateAlerts();
     live_.reset();

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -76,6 +77,10 @@ static std::string reverseName(const IpAddr& ip)
     return s;
 }
 
+namespace {
+constexpr int kMaxPerMac = 4; // bir cihazın birkaç IP'si olabilir
+}
+
 std::string scanLan(const NetInterface& itf, const ScanProgress& cb, const std::atomic<bool>* cancel, std::vector<LanDevice>& out)
 {
     out.clear();
@@ -101,6 +106,7 @@ std::string scanLan(const NetInterface& itf, const ScanProgress& cb, const std::
     std::atomic<size_t> next{0};
     std::atomic<int> done{0};
     std::mutex m;
+    std::map<MacAddr, int> perMac;
     auto worker = [&] {
         for (;;)
         {
@@ -119,7 +125,8 @@ std::string scanLan(const NetInterface& itf, const ScanProgress& cb, const std::
                 d.hostname = reverseName(d.ip);
                 std::lock_guard<std::mutex> l(m);
                 out.push_back(d);
-                if (cb.found) cb.found(d);
+                if (++perMac[d.mac] <= kMaxPerMac || d.isGateway || d.isSelf)
+                    if (cb.found) cb.found(d);
             }
             int n = ++done;
             if (cb.progress)
@@ -133,6 +140,23 @@ std::string scanLan(const NetInterface& itf, const ScanProgress& cb, const std::
     for (size_t i = 0; i < std::min<size_t>(96, targets.size()); ++i) pool.emplace_back(worker);
     for (auto& t : pool) t.join();
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.ip < b.ip; });
+    // Bazı ağlarda (sanal ağlar, vekil ARP yapan yönlendiriciler) tek cihaz bütün adreslere
+    // yanıt verir; bunları ayrı cihaz gibi saymak yanıltıcı olur.
+    std::map<MacAddr, bool> kept;
+    for (const auto& d : out)
+        if (d.isGateway) kept[d.mac] = true;
+    std::vector<LanDevice> merged;
+    for (auto& d : out)
+    {
+        d.addresses = perMac[d.mac];
+        if (d.addresses > kMaxPerMac && !d.isSelf && !d.isGateway)
+        {
+            if (kept[d.mac]) continue;
+            kept[d.mac] = true;
+        }
+        merged.push_back(d);
+    }
+    out.swap(merged);
     return "";
 }
 

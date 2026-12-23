@@ -163,6 +163,7 @@ public:
     void startCapture();
     void stopCapture();
     agk::NetInterface currentInterface() const;
+    void setRate(const agk::Stats& stats, bool complete = false); // saniye başına veri grafiği
 
 signals:
     void captureStarted(const QString& file, const agk::NetInterface& itf);
@@ -185,8 +186,6 @@ private:
     QLabel* size_;
     QProgressBar* bar_;
     TimelineChart* chart_;
-    QVector<double> series_;
-    qint64 lastBytes_ = 0;
     int durationSet_ = 0;
 };
 

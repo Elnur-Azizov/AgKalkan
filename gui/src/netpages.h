@@ -44,6 +44,7 @@ private:
     QLabel* status_;
     QTableWidget* table_;
     QFutureWatcher<QString>* watcher_;
+    std::shared_ptr<std::vector<agk::LanDevice>> scanned_;
     QFutureWatcher<QStringList>* portWatcher_;
     QString portIp_;
     std::shared_ptr<std::atomic<bool>> cancel_;

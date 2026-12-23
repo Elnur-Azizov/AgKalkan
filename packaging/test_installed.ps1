@@ -41,10 +41,16 @@ try {
     Step 'Ağdaki cihazlar'
     $scan = & $cli scan; $scan
     Need ($LASTEXITCODE -eq 0) 'scan'
+    Need ($scan.Count -lt 60) 'scan aynı cihazı defalarca listeliyor'
     Need ($scan -match 'bu bilgisayar') 'scan bu bilgisayarı bulamadı'
 
     Step 'Arayüz: canlı yakalama'
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+    Add-Type -Namespace Agk -Name Mouse -MemberDefinition @'
+[DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+public static void Click(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+'@
     function Shot($name) {
         $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
         $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
@@ -64,14 +70,13 @@ try {
         $all = $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)
         $e = $all | Where-Object { $_.Current.Name -like "$name*" -and $_.Current.ControlType.ProgrammaticName -match 'Button|Check' } | Select-Object -First 1
         Need $e "Düğme bulunamadı: $name"
-        $pat = $null
-        if ($e.TryGetCurrentPattern([Windows.Automation.TogglePattern]::Pattern, [ref]$pat)) { $pat.Toggle() }
-        else { $e.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke() }
+        $r = $e.Current.BoundingRectangle
+        [Agk.Mouse]::Click([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2))
     }
     foreach ($pg in @('Uygulamalar', 'uygulamalar'), @('Konuşmalar', 'konusmalar'), @('Paketler', 'paketler')) {
         Click $pg[0]; Start-Sleep 5; Shot $pg[1]
     }
-    Click 'Ağdaki cihazlar'; Start-Sleep 1; Click 'Ağı tara'; Start-Sleep 25; Shot 'cihazlar'
+    Click 'Ağdaki cihazlar'; Start-Sleep 1; Click 'Ağı tara'; Start-Sleep 45; Shot 'cihazlar'
     Click 'Yakalamayı durdur'; Start-Sleep 5; Click 'Genel bakış'; Start-Sleep 1; Shot 'genel'
     Need (-not (Get-Process agkalkan-cli -ErrorAction SilentlyContinue)) 'Durdurunca yakalama süreci kapanmadı'
     $cap = Get-ChildItem $dir -Filter *.pcapng | Sort-Object LastWriteTime | Select-Object -Last 1

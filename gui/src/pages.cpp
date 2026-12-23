@@ -883,9 +883,6 @@ CapturePage::CapturePage(QWidget* parent) : QWidget(parent)
                        (st.dropped > 0 ? QString("  ·  kayıp: %1").arg(st.dropped) : QString()));
         if (st.running) status_->setText(QString("Yakalanıyor  ·  %1").arg(st.engine));
         if (durationSet_ > 0) bar_->setValue(static_cast<int>(std::min<qint64>(100, st.elapsedMs / 10 / durationSet_)));
-        series_.push_back(static_cast<double>(std::max<qint64>(0, st.bytes - lastBytes_)) / 1024.0 / 0.5);
-        lastBytes_ = st.bytes;
-        chart_->setSeries(series_, "KB/sn", 0.5);
     });
     connect(cap_, &LiveCapture::finished, this, [this](bool ok, const QString& msg) {
         setRunning(false);
@@ -911,11 +908,28 @@ void CapturePage::updateEngineNote()
     engine_->setText(npcapAvailable()
                          ? "Bilgisayarınızda Npcap bulundu, yakalama onunla yapılacak."
                          : "Ek program gerekmez: yakalama, Windows'un kendi paket izleme bileşeniyle yapılır. Başlattığınızda "
-                           "Windows bir kez yönetici izni ister.");
+                           "Windows yönetici izni ister.");
 #else
     engine_->setText("Yakalama için yönetici (root) yetkisi gerekir.");
 #endif
     engine_->setText(engine_->text() + " Yalnızca izinli olduğunuz ağlarda yakalama yapın.");
+}
+
+void CapturePage::setRate(const Stats& stats, bool complete)
+{
+    if (stats.perSecond.empty()) return;
+    const int64_t first = stats.perSecond.begin()->first;
+    // Paketler toplu geldiğinden son saniye henüz eksik olabilir; canlıyken çizilmez.
+    const int64_t n = stats.perSecond.rbegin()->first - first + (complete ? 1 : 0);
+    if (n < 1) return;
+    const int64_t step = (n + 599) / 600;
+    QVector<double> v(static_cast<int>((n + step - 1) / step), 0.0);
+    for (const auto& kv : stats.perSecond)
+    {
+        const int64_t i = (kv.first - first) / step;
+        if (i < v.size()) v[static_cast<int>(i)] += static_cast<double>(kv.second.bytes) / 1024.0 / static_cast<double>(step);
+    }
+    chart_->setSeries(v, "KB/sn", static_cast<double>(step));
 }
 
 void CapturePage::refreshInterfaces()
@@ -946,8 +960,6 @@ void CapturePage::startCapture()
     if (interfaces_.empty()) refreshInterfaces();
     if (iface_->currentIndex() < 0) return;
     durationSet_ = duration_->value();
-    series_.clear();
-    lastBytes_ = 0;
     chart_->clear();
     status_->setText("Başlatılıyor…");
     bar_->setRange(0, durationSet_ > 0 ? 100 : 0);
