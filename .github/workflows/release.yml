@@ -2,6 +2,7 @@ name: Windows kurulum dosyası
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -61,4 +62,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $setup = (Get-ChildItem packaging/Output/*.exe | Select-Object -First 1).FullName
-          gh release create $env:GITHUB_REF_NAME $setup samples/demo_saldirilar.pcapng --title "AgKalkan $env:GITHUB_REF_NAME" --notes-file docs/surum-notu.md
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --title "AgKalkan $tag" --notes-file docs/surum-notu.md }
+          gh release upload $tag $setup samples/demo_saldirilar.pcapng --clobber
+          exit $LASTEXITCODE
