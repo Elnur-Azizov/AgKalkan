@@ -26,6 +26,7 @@ struct IpAddr
     bool isMulticast() const; // 224/4, ff00::/8
     bool isBroadcast() const; // 255.255.255.255
     bool isUnspecified() const; // 0.0.0.0 / ::
+    bool isLoopback() const { return version == 4 ? bytes[0] == 127 : version == 6 && toString() == "::1"; }
 
     bool operator==(const IpAddr& o) const { return version == o.version && bytes == o.bytes; }
     bool operator!=(const IpAddr& o) const { return !(*this == o); }

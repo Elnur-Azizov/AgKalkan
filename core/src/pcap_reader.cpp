@@ -314,6 +314,7 @@ bool PcapReader::nextNg(RawPacket& out)
     {
         if (pos_ >= fileSize_) return false;
         uint64_t blockStart = pos_;
+        blockStart_ = pos_;
         uint8_t hdr[8];
         if (!readBytes(hdr, 8))
         {
@@ -437,10 +438,26 @@ bool PcapReader::nextNg(RawPacket& out)
 
 bool PcapReader::next(RawPacket& out)
 {
-    if (!in_.is_open() || !error_.empty()) return false;
-    if (format_ == Format::PcapNg) return nextNg(out);
-    if (format_ == Format::None) return false;
-    return nextPcap(out);
+    if (!in_.is_open() || !error_.empty() || format_ == Format::None) return false;
+    const uint64_t start = pos_;
+    if (follow_ && pos_ + 4096 > fileSize_)
+    {
+        in_.clear();
+        in_.seekg(0, std::ios::end);
+        fileSize_ = static_cast<uint64_t>(in_.tellg());
+        in_.seekg(static_cast<std::streamoff>(pos_), std::ios::beg);
+    }
+    if (format_ == Format::PcapNg ? nextNg(out) : nextPcap(out)) return true;
+    if (follow_ && error_.empty())
+    {
+        // Yarım kalan blok: başa dön. (Tamamı okunan arayüz blokları yeniden okunursa iki kez eklenmesin.)
+        in_.clear();
+        if (warning_.empty()) return false;
+        warning_.clear();
+        pos_ = blockStart_ > start ? blockStart_ : start;
+        in_.seekg(static_cast<std::streamoff>(pos_), std::ios::beg);
+    }
+    return false;
 }
 
 bool PcapReader::readAt(const std::filesystem::path& path, uint64_t offset, uint32_t length,

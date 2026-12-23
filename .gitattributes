@@ -3,3 +3,5 @@
 *.pcapng binary
 *.png binary
 *.ico binary
+*.gif binary
+data/oui.txt linguist-generated

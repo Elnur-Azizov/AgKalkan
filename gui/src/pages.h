@@ -2,7 +2,7 @@
 
 #include <QWidget>
 
-#include "capture.h"
+#include "livecapture.h"
 #include "models.h"
 
 class QLabel;
@@ -65,6 +65,7 @@ class AlertsPage : public QWidget
 public:
     explicit AlertsPage(QWidget* parent = nullptr);
     void setResult(ResultPtr r);
+    void refreshLive();
     void selectAlert(int alertIndex);
     void setRevealSecrets(bool on) { reveal_ = on; showCurrent(); }
 
@@ -83,6 +84,8 @@ private:
     QPushButton* gotoPacket_;
     QStackedWidget* stack_;
     ResultPtr result_;
+    std::string currentKey_;
+    bool refreshing_ = false;
     bool reveal_ = false;
 };
 
@@ -93,6 +96,7 @@ class PacketsPage : public QWidget
 public:
     explicit PacketsPage(QWidget* parent = nullptr);
     void setResult(ResultPtr r);
+    void refreshLive();
     void goToPacket(uint32_t number);
     void setFilterText(const QString& text);
 
@@ -117,6 +121,7 @@ class ConversationsPage : public QWidget
 public:
     explicit ConversationsPage(QWidget* parent = nullptr);
     void setResult(ResultPtr r);
+    void refreshLive();
 
 signals:
     void filterPackets(const QString& filter);
@@ -135,6 +140,7 @@ class StatsPage : public QWidget
 public:
     explicit StatsPage(QWidget* parent = nullptr);
     void setResult(ResultPtr r);
+    void refreshLive(ResultPtr r);
 
 signals:
     void filterPackets(const QString& filter);
@@ -152,35 +158,35 @@ class CapturePage : public QWidget
     Q_OBJECT
 public:
     explicit CapturePage(QWidget* parent = nullptr);
-    void setDumpcapPath(const QString& p);
-    QString dumpcapPath() const;
     bool running() const;
     void refreshInterfaces();
+    void startCapture();
+    void stopCapture();
+    agk::NetInterface currentInterface() const;
+    void setRate(const agk::Stats& stats, bool complete = false); // saniye başına veri grafiği
 
 signals:
-    void captureFinished(const QString& file);
-    void dumpcapPathChanged(const QString& p);
-    void busyChanged(bool busy);
+    void captureStarted(const QString& file, const agk::NetInterface& itf);
+    void captureFinished(bool ok);
 
 private:
-    void startCapture();
     void setRunning(bool on);
+    void updateEngineNote();
 
-    DumpcapCapture* cap_;
+    LiveCapture* cap_;
+    std::vector<agk::NetInterface> interfaces_;
     QComboBox* iface_;
     QSpinBox* duration_;
-    QLineEdit* bpf_;
-    QLineEdit* exePath_;
+    QComboBox* method_ = nullptr; // yalnızca Npcap kuruluysa gösterilir
     QPushButton* start_;
     QPushButton* stop_;
+    QLabel* engine_;
     QLabel* status_;
     QLabel* elapsed_;
     QLabel* packets_;
     QLabel* size_;
     QProgressBar* bar_;
     TimelineChart* chart_;
-    QVector<double> series_;
-    qint64 lastSize_ = 0;
     int durationSet_ = 0;
 };
 

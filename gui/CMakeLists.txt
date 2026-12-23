@@ -8,7 +8,9 @@ set(AGK_GUI_SOURCES
     src/pages.cpp src/pages.h
     src/models.cpp src/models.h
     src/widgets.cpp src/widgets.h
-    src/capture.cpp src/capture.h
+    src/livecapture.cpp src/livecapture.h
+    src/netpages.cpp src/netpages.h
+    src/uihelpers.h
     src/theme.cpp src/theme.h
 )
 
@@ -17,10 +19,18 @@ if(WIN32)
 endif()
 
 qt_add_executable(AgKalkan WIN32 ${AGK_GUI_SOURCES})
+qt_add_resources(AgKalkan "simgeler" PREFIX "/" BASE resources FILES resources/chevron.png)
 target_link_libraries(AgKalkan PRIVATE agkalkan_core Qt6::Widgets Qt6::Concurrent)
 set_target_properties(AgKalkan PROPERTIES OUTPUT_NAME "AgKalkan")
 
-install(TARGETS AgKalkan agkalkan-cli RUNTIME DESTINATION .)
+if(WIN32)
+    target_link_libraries(AgKalkan PRIVATE shell32)
+endif()
+# Canlı yakalama agkalkan-cli ile yapılır; ikisi aynı klasörde olmalı.
+add_dependencies(AgKalkan agkalkan-cli)
+add_custom_command(TARGET AgKalkan POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:agkalkan-cli>" "$<TARGET_FILE_DIR:AgKalkan>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_SOURCE_DIR}/data/oui.txt" "$<TARGET_FILE_DIR:AgKalkan>/oui.txt")
 
 # Windows: Qt DLL'lerini derleme klasörüne kopyala ki exe Visual Studio'dan doğrudan çalışsın.
 if(WIN32)

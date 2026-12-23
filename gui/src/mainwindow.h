@@ -3,6 +3,7 @@
 #include <QFutureWatcher>
 #include <QMainWindow>
 #include <QSettings>
+#include <QTimer>
 #include <atomic>
 #include <memory>
 
@@ -19,6 +20,8 @@ class PacketsPage;
 class ConversationsPage;
 class StatsPage;
 class CapturePage;
+class DevicesPage;
+class AppsPage;
 
 class MainWindow : public QMainWindow
 {
@@ -26,6 +29,7 @@ class MainWindow : public QMainWindow
 public:
     MainWindow();
     void openFile(const QString& path);
+    void startLive(); // --live
 #ifdef AGK_DEV_SCREENSHOTS
     void devScreenshots(const QString& dir);
 #endif
@@ -44,6 +48,8 @@ private:
         PageConversations,
         PageStats,
         PageCapture,
+        PageApps,
+        PageDevices,
         PageCount
     };
 
@@ -60,6 +66,11 @@ private:
     void setBusy(bool busy, const QString& text = QString());
     void updateNavCounts();
     void showAbout();
+    void beginLive(const QString& file, const agk::NetInterface& itf);
+    void liveTick();
+    void endLive(bool ok);
+    void refreshCurrentPage();
+    void updateFileLabel();
 
     QStackedWidget* pages_ = nullptr;
     QPushButton* nav_[PageCount] = {};
@@ -79,6 +90,15 @@ private:
     ConversationsPage* conversations_ = nullptr;
     StatsPage* stats_ = nullptr;
     CapturePage* capture_ = nullptr;
+    DevicesPage* devices_ = nullptr;
+    AppsPage* apps_ = nullptr;
+    QPushButton* stopLiveBtn_ = nullptr;
+
+    std::unique_ptr<agk::LiveSession> live_;
+    std::vector<agk::IpAddr> localAddresses_;
+    QTimer liveTimer_;
+    int liveTicks_ = 0;
+    size_t liveAlerts_ = 0;
 
     ResultPtr result_;
     QFutureWatcher<ResultPtr>* watcher_ = nullptr;

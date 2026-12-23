@@ -1,6 +1,6 @@
 ﻿; Inno Setup betiği - packaging\build_windows.bat tarafından çağrılır
 #define AppName "AgKalkan"
-#define AppVersion "2.0.0"
+#define AppVersion "3.0.0"
 #define AppPublisher "Elnur Azizov"
 
 [Setup]
@@ -8,6 +8,7 @@ AppId={{6E2B8F0E-3C1A-4B7A-9E58-5A1F0C2D0200}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
+AppPublisherURL=https://github.com/Elnur-Azizov/AgKalkan
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 OutputBaseFilename=AgKalkan-{#AppVersion}-kurulum
@@ -18,8 +19,11 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
-; Yönetici izni istemeden, yalnızca geçerli kullanıcıya kurulur
-PrivilegesRequired=lowest
+; Program Files altına kurulur: yönetici izniyle çalışan yakalama süreci, başka programların
+; değiştirebileceği bir klasörde durmamalı.
+PrivilegesRequired=admin
+MinVersion=10.0.17763
+CloseApplications=yes
 LicenseFile=..\LICENSE
 
 [Languages]

@@ -58,12 +58,17 @@ void Stats::add(const Packet& p)
             ++droppedConversations;
             return;
         }
-        // Endpoint A is the side that sent the first packet (usually the client).
+        // Endpoint A is the client. Normally that is the sender of the first packet; if the
+        // capture joined mid-connection (no SYN seen), the well-known port marks the server.
+        const bool opening = p.l4 == Proto::TCP && (p.tcpFlags & TCP_SYN);
+        const bool synAck = opening && (p.tcpFlags & TCP_ACK);
+        const bool serverSent = p.srcPort && p.srcPort < 1024 && p.dstPort >= 1024;
+        const bool swap = synAck || (!opening && serverSent);
         Conversation c;
-        c.a = p.src;
-        c.b = p.dst;
-        c.portA = p.srcPort;
-        c.portB = p.dstPort;
+        c.a = swap ? p.dst : p.src;
+        c.b = swap ? p.src : p.dst;
+        c.portA = swap ? p.dstPort : p.srcPort;
+        c.portB = swap ? p.srcPort : p.dstPort;
         c.l4 = p.l4;
         c.firstTsUs = p.tsUs;
         it = convIndex_.emplace(k, convs_.size()).first;

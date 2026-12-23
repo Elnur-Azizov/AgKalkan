@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "agk/pcap_reader.h"
@@ -30,6 +31,8 @@ struct Dissection
 struct DecodeOptions
 {
     bool extractCredentials = true;
+    // Verilirse DNS yanıtlarındaki adresler ve TLS/HTTP hedefleri (IP, ad) olarak eklenir.
+    std::vector<std::pair<IpAddr, std::string>>* names = nullptr;
 };
 
 // Stateless packet decoder. All parsing is bounds-checked; malformed packets

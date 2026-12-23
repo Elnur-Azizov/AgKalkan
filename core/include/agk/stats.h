@@ -41,6 +41,7 @@ struct Conversation
     Counter bToA;
     int64_t firstTsUs = 0;
     int64_t lastTsUs = 0;
+    std::string process; // canlı yakalamada bağlantının sahibi olan uygulama
     uint64_t packets() const { return aToB.packets + bToA.packets; }
     uint64_t bytes() const { return aToB.bytes + bToA.bytes; }
 };
@@ -76,7 +77,15 @@ public:
     std::map<int64_t, Counter> perTick;        // 10 ms ticks, kept only for short captures
     bool tickValid = true;
 
+    std::map<IpAddr, std::string> names;       // DNS / SNI / HTTP'den öğrenilen adlar
+
     const std::vector<Conversation>& conversations() const { return convs_; }
+    std::vector<Conversation>& conversations() { return convs_; }
+    std::string nameOf(const IpAddr& ip) const
+    {
+        auto it = names.find(ip);
+        return it == names.end() ? std::string() : it->second;
+    }
 
     int64_t durationUs() const { return lastTsUs > firstTsUs ? lastTsUs - firstTsUs : 0; }
 

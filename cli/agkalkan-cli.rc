@@ -1,0 +1,26 @@
+#pragma code_page(65001)
+#include <winver.h>
+101 ICON "../gui/resources/agkalkan.ico"
+1 VERSIONINFO
+FILEVERSION 3,0,0,0
+PRODUCTVERSION 3,0,0,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "041f04b0"
+    BEGIN
+      VALUE "CompanyName", "Elnur Azizov"
+      VALUE "FileDescription", "AgKalkan ağ yakalama"
+      VALUE "FileVersion", "3.0.0"
+      VALUE "OriginalFilename", "agkalkan-cli.exe"
+      VALUE "ProductName", "AgKalkan"
+      VALUE "ProductVersion", "3.0.0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x041f, 1200
+  END
+END

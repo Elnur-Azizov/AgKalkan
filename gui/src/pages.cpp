@@ -9,6 +9,8 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QScrollBar>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScrollArea>
@@ -23,104 +25,20 @@
 #include <QVBoxLayout>
 #include <algorithm>
 
+#include "agk/capture.h"
 #include "agk/decoder.h"
 #include "agk/pcap_reader.h"
 #include "agk/report.h"
 #include "theme.h"
+#include "uihelpers.h"
 #include "widgets.h"
 
 using namespace agk;
 
+using namespace ui;
+
 namespace {
-
 QString s(const std::string& v) { return QString::fromStdString(v); }
-
-QVBoxLayout* pageLayout(QWidget* w)
-{
-    w->setObjectName("Page");
-    auto* l = new QVBoxLayout(w);
-    l->setContentsMargins(24, 8, 24, 20);
-    l->setSpacing(12);
-    return l;
-}
-
-QLabel* mutedLabel(const QString& t, QWidget* parent)
-{
-    auto* l = new QLabel(t, parent);
-    l->setObjectName("Muted");
-    return l;
-}
-
-QTableWidget* makeSimpleTable(const QStringList& headers, QWidget* parent)
-{
-    auto* t = new QTableWidget(0, headers.size(), parent);
-    t->setHorizontalHeaderLabels(headers);
-    t->verticalHeader()->hide();
-    t->verticalHeader()->setDefaultSectionSize(28);
-    t->setShowGrid(false);
-    t->setSelectionBehavior(QAbstractItemView::SelectRows);
-    t->setSelectionMode(QAbstractItemView::SingleSelection);
-    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    t->horizontalHeader()->setHighlightSections(false);
-    t->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    t->horizontalHeader()->setStretchLastSection(true);
-    t->setSortingEnabled(true);
-    t->setFrameShape(QFrame::NoFrame);
-    return t;
-}
-
-// Numeric-aware table item
-class NumItem : public QTableWidgetItem
-{
-public:
-    NumItem(const QString& text, double key) : QTableWidgetItem(text), key_(key)
-    {
-        setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    }
-    bool operator<(const QTableWidgetItem& o) const override
-    {
-        auto* n = dynamic_cast<const NumItem*>(&o);
-        return n ? key_ < n->key_ : QTableWidgetItem::operator<(o);
-    }
-
-private:
-    double key_;
-};
-
-QString serviceName(uint16_t port)
-{
-    switch (port)
-    {
-    case 20: case 21: return "FTP";
-    case 22: return "SSH";
-    case 23: return "Telnet";
-    case 25: case 587: return "SMTP";
-    case 53: return "DNS";
-    case 67: case 68: return "DHCP";
-    case 80: case 8080: case 8000: return "HTTP";
-    case 110: return "POP3";
-    case 123: return "NTP";
-    case 137: case 138: case 139: return "NetBIOS";
-    case 143: return "IMAP";
-    case 161: case 162: return "SNMP";
-    case 389: return "LDAP";
-    case 443: return "HTTPS / QUIC";
-    case 445: return "SMB";
-    case 465: return "SMTPS";
-    case 853: return "DNS over TLS";
-    case 993: return "IMAPS";
-    case 995: return "POP3S";
-    case 1900: return "SSDP";
-    case 3306: return "MySQL";
-    case 3389: return "RDP";
-    case 5353: return "mDNS";
-    case 5355: return "LLMNR";
-    case 5432: return "PostgreSQL";
-    case 5900: return "VNC";
-    default: return port >= 49152 ? "Geçici port" : "";
-    }
-}
-
 } // namespace
 
 QTableView* makeTable(QWidget* parent)
@@ -154,19 +72,19 @@ OverviewPage::OverviewPage(QWidget* parent) : QWidget(parent)
     outer->addWidget(stack_);
 
     // ---- empty state
-    auto* empty = new EmptyState("Bir yakalama dosyası açın",
-                                 "AgKalkan; pcap ve pcapng dosyalarını çözümler, şüpheli davranışları "
-                                 "kurallarla tespit eder ve rapor üretir. Dosyayı bu pencereye sürükleyip "
-                                 "bırakabilirsiniz.",
+    auto* empty = new EmptyState("Ağınızda ne oluyor?",
+                                 "Canlı yakalamayı başlatın: hangi uygulamanın nereye bağlandığını ve şüpheli "
+                                 "davranışları anında görün. Elinizde bir pcap veya pcapng dosyası varsa onu da "
+                                 "açabilir ya da bu pencereye sürükleyebilirsiniz.",
                                  this);
     empty->setObjectName("Page");
     auto* row = new QHBoxLayout();
     row->addStretch();
     auto* open = new QPushButton("Dosya aç…", empty);
-    open->setObjectName("Primary");
     auto* live = new QPushButton("Canlı yakalama başlat", empty);
-    row->addWidget(open);
+    live->setObjectName("Primary");
     row->addWidget(live);
+    row->addWidget(open);
     row->addStretch();
     empty->actions()->addLayout(row);
     recentBox_ = new QWidget(empty);
@@ -349,9 +267,12 @@ void OverviewPage::setResult(ResultPtr r)
     if (st.fragments) notes << QString("%1 IP parçası bulundu.").arg(st.fragments);
     if (!a.credentials.empty())
         notes << QString("%1 açık metin kimlik bilgisi bulundu; değerler varsayılan olarak maskelenir.").arg(a.credentials.size());
-    notes << QString("Analiz %1 sn sürdü. Dosya: %2 (%3)")
-                 .arg(a.elapsedSec, 0, 'f', 2)
-                 .arg(s(pathToUtf8(a.file.filename())), s(formatBytes(a.fileSize)));
+    if (a.elapsedSec > 0)
+        notes << QString("Analiz %1 sn sürdü. Dosya: %2 (%3)")
+                     .arg(a.elapsedSec, 0, 'f', 2)
+                     .arg(s(pathToUtf8(a.file.filename())), s(formatBytes(a.fileSize)));
+    else
+        notes << QString("Canlı yakalama. Dosya: %1 (%2)").arg(s(pathToUtf8(a.file.filename())), s(formatBytes(a.fileSize)));
     notes_->setText(notes.join("\n"));
 }
 
@@ -361,7 +282,7 @@ AlertsPage::AlertsPage(QWidget* parent) : QWidget(parent)
 {
     auto* l = pageLayout(this);
     stack_ = new QStackedWidget(this);
-    auto* empty = new EmptyState("Uyarı yok", "Bir dosya analiz edildiğinde tespit edilen şüpheli davranışlar burada listelenir.", this);
+    auto* empty = new EmptyState("Uyarı yok", "Yakalama sırasında veya bir dosya açıldığında tespit edilen şüpheli davranışlar burada listelenir.", this);
     stack_->addWidget(empty);
 
     auto* content = new QWidget(this);
@@ -432,6 +353,24 @@ void AlertsPage::setResult(ResultPtr r)
     applyFilter();
 }
 
+void AlertsPage::refreshLive()
+{
+    if (!result_) return;
+    const std::string key = currentKey_;
+    refreshing_ = true;
+    model_->setFilter(severity_->currentData().toInt(), search_->text());
+    stack_->setCurrentIndex(result_->alerts.empty() ? 0 : 1);
+    int row = model_->rowCount() > 0 ? 0 : -1;
+    for (int i = 0; i < model_->rowCount(); ++i)
+    {
+        const Alert* a = model_->alertAt(i);
+        if (a->ruleId + a->srcText() + a->dstText() == key) row = i;
+    }
+    if (row >= 0) view_->selectRow(row);
+    refreshing_ = false;
+    showCurrent();
+}
+
 void AlertsPage::applyFilter()
 {
     model_->setFilter(severity_->currentData().toInt(), search_->text());
@@ -455,7 +394,9 @@ void AlertsPage::selectAlert(int alertIndex)
 
 void AlertsPage::showCurrent()
 {
+    if (refreshing_) return;
     const Alert* a = model_->alertAt(view_->currentIndex().row());
+    currentKey_ = a ? a->ruleId + a->srcText() + a->dstText() : std::string();
     gotoPacket_->setEnabled(a && !a->samplePackets.empty() && a->samplePackets.front());
     if (!a)
     {
@@ -586,6 +527,17 @@ void PacketsPage::setResult(ResultPtr r)
     count_->setText(QString("%1 paket").arg(model_->rowCount()));
 }
 
+void PacketsPage::refreshLive()
+{
+    QScrollBar* sb = view_->verticalScrollBar();
+    const bool atEnd = sb->value() >= sb->maximum() - 2 && !view_->currentIndex().isValid();
+    model_->appendNew();
+    if (atEnd) view_->scrollToBottom();
+    count_->setText(model_->rowCount() == static_cast<int>(model_->totalCount())
+                        ? QString("%1 paket").arg(model_->rowCount())
+                        : QString("%1 / %2 paket").arg(model_->rowCount()).arg(model_->totalCount()));
+}
+
 void PacketsPage::setFilterText(const QString& text)
 {
     filter_->setText(text);
@@ -676,7 +628,7 @@ ConversationsPage::ConversationsPage(QWidget* parent) : QWidget(parent)
     auto* l = pageLayout(this);
     auto* bar = new QHBoxLayout();
     search_ = new QLineEdit(this);
-    search_->setPlaceholderText("Adres, port veya protokol ara");
+    search_->setPlaceholderText("Adres, alan adı, uygulama, port veya protokol ara");
     search_->setClearButtonEnabled(true);
     count_ = mutedLabel("", this);
     bar->addWidget(search_, 1);
@@ -688,7 +640,8 @@ ConversationsPage::ConversationsPage(QWidget* parent) : QWidget(parent)
     view_->setSortingEnabled(true);
     view_->sortByColumn(ConversationModel::ColBytes, Qt::DescendingOrder);
     view_->setColumnWidth(ConversationModel::ColA, 190);
-    view_->setColumnWidth(ConversationModel::ColB, 190);
+    view_->setColumnWidth(ConversationModel::ColB, 220);
+    view_->setColumnWidth(ConversationModel::ColApp, 130);
     view_->setColumnWidth(ConversationModel::ColProto, 110);
     for (int c = ConversationModel::ColPackets; c < ConversationModel::ColCount; ++c) view_->setColumnWidth(c, 92);
     view_->setColumnWidth(ConversationModel::ColStart, 112);
@@ -715,7 +668,42 @@ void ConversationsPage::setResult(ResultPtr r)
     count_->setText(QString("%1 konuşma").arg(model_->rowCount()));
 }
 
+void ConversationsPage::refreshLive()
+{
+    const Conversation* cur = model_->conversationAt(view_->currentIndex().row());
+    const int scroll = view_->verticalScrollBar()->value();
+    model_->setFilter(search_->text());
+    if (cur)
+        for (int i = 0; i < model_->rowCount(); ++i)
+            if (model_->conversationAt(i) == cur)
+            {
+                view_->selectRow(i);
+                break;
+            }
+    view_->verticalScrollBar()->setValue(scroll);
+    count_->setText(QString("%1 konuşma").arg(model_->rowCount()));
+}
+
 // =================================================================== Stats
+
+void StatsPage::refreshLive(ResultPtr r)
+{
+    struct State
+    {
+        int column, scroll;
+        Qt::SortOrder order;
+    };
+    std::vector<State> st;
+    for (auto* t : {hosts_, ports_, domains_, protocols_})
+        st.push_back({t->horizontalHeader()->sortIndicatorSection(), t->verticalScrollBar()->value(), t->horizontalHeader()->sortIndicatorOrder()});
+    setResult(std::move(r));
+    size_t i = 0;
+    for (auto* t : {hosts_, ports_, domains_, protocols_})
+    {
+        if (t->rowCount()) t->sortByColumn(st[i].column, st[i].order);
+        t->verticalScrollBar()->setValue(st[i++].scroll);
+    }
+}
 
 StatsPage::StatsPage(QWidget* parent) : QWidget(parent)
 {
@@ -822,7 +810,7 @@ void StatsPage::setResult(ResultPtr r)
 CapturePage::CapturePage(QWidget* parent) : QWidget(parent)
 {
     auto* l = pageLayout(this);
-    cap_ = new DumpcapCapture(this);
+    cap_ = new LiveCapture(this);
 
     auto* form = new Card("Yakalama ayarları", this);
     auto* g = new QGridLayout();
@@ -833,161 +821,177 @@ CapturePage::CapturePage(QWidget* parent) : QWidget(parent)
     auto* refresh = new QPushButton("Yenile", form);
     duration_ = new QSpinBox(form);
     duration_->setRange(0, 86400);
-    duration_->setValue(60);
+    duration_->setValue(0);
     duration_->setSuffix(" sn");
     duration_->setSpecialValueText("Durdurulana kadar");
     duration_->setButtonSymbols(QAbstractSpinBox::NoButtons);
     duration_->setMinimumWidth(160);
-    bpf_ = new QLineEdit(form);
-    bpf_->setPlaceholderText("İsteğe bağlı BPF filtresi, örn. tcp port 80 or udp port 53");
-    exePath_ = new QLineEdit(form);
-    exePath_->setPlaceholderText("dumpcap.exe yolu");
-    auto* browse = new QPushButton("Seç…", form);
-    int r = 0;
-    g->addWidget(new QLabel("Ağ arayüzü", form), r, 0);
-    g->addWidget(iface_, r, 1);
-    g->addWidget(refresh, r++, 2);
-    g->addWidget(new QLabel("Süre", form), r, 0);
-    g->addWidget(duration_, r++, 1, Qt::AlignLeft);
-    g->addWidget(new QLabel("Yakalama filtresi", form), r, 0);
-    g->addWidget(bpf_, r++, 1, 1, 2);
-    g->addWidget(new QLabel("dumpcap", form), r, 0);
-    g->addWidget(exePath_, r, 1);
-    g->addWidget(browse, r++, 2);
+    duration_->setToolTip("0 yazarsanız siz durdurana kadar yakalar");
+    g->addWidget(new QLabel("Ağ arayüzü", form), 0, 0);
+    g->addWidget(iface_, 0, 1);
+    g->addWidget(refresh, 0, 2);
+    g->addWidget(new QLabel("Süre", form), 1, 0);
+    g->addWidget(duration_, 1, 1, Qt::AlignLeft);
+#ifdef Q_OS_WIN
+    if (npcapAvailable())
+    {
+        method_ = new QComboBox(form);
+        method_->addItem("Npcap", "auto");
+        method_->addItem("Windows Paket İzleyicisi (yönetici izni ister)", "windows");
+        g->addWidget(new QLabel("Yöntem", form), 2, 0);
+        g->addWidget(method_, 2, 1);
+        connect(method_, &QComboBox::currentIndexChanged, this, &CapturePage::updateEngineNote);
+    }
+#endif
     g->setColumnStretch(1, 1);
     form->body()->addLayout(g);
     auto* btns = new QHBoxLayout();
     start_ = new QPushButton("Yakalamayı başlat", form);
     start_->setObjectName("Primary");
-    stop_ = new QPushButton("Durdur ve analiz et", form);
+    stop_ = new QPushButton("Durdur", form);
     stop_->setEnabled(false);
     btns->addWidget(start_);
     btns->addWidget(stop_);
     btns->addStretch();
     form->body()->addLayout(btns);
-    auto* note = mutedLabel("Yakalama Wireshark ile gelen dumpcap ve Npcap sürücüsüyle yapılır. Dosyalar "
-                            "Belgeler\\AgKalkan\\Yakalamalar klasörüne kaydedilir ve yakalama bitince otomatik analiz edilir. "
-                            "Yalnızca izinli olduğunuz ağlarda yakalama yapın.",
-                            form);
-    note->setWordWrap(true);
-    form->body()->addWidget(note);
+    engine_ = mutedLabel("", form);
+    engine_->setWordWrap(true);
+    form->body()->addWidget(engine_);
     l->addWidget(form);
 
     auto* live = new Card("Durum", this);
     auto* stats = new QHBoxLayout();
     elapsed_ = new QLabel("Süre: -", live);
     packets_ = new QLabel("Paket: -", live);
-    size_ = new QLabel("Dosya: -", live);
+    size_ = new QLabel("Veri: -", live);
     status_ = mutedLabel("Hazır", live);
     stats->addWidget(elapsed_);
     stats->addSpacing(24);
     stats->addWidget(packets_);
     stats->addSpacing(24);
     stats->addWidget(size_);
-    stats->addStretch();
-    stats->addWidget(status_);
+    stats->addSpacing(24);
+    stats->addWidget(status_, 1, Qt::AlignRight);
     live->body()->addLayout(stats);
     bar_ = new QProgressBar(live);
     bar_->setTextVisible(false);
     bar_->setRange(0, 100);
     bar_->setValue(0);
     live->body()->addWidget(bar_);
+    live->body()->addWidget(mutedLabel("Saniye başına veri (KB)", live));
     chart_ = new TimelineChart(live);
     chart_->setMinimumHeight(160);
     live->body()->addWidget(chart_, 1);
     l->addWidget(live, 1);
 
     connect(refresh, &QPushButton::clicked, this, &CapturePage::refreshInterfaces);
-    connect(browse, &QPushButton::clicked, this, [this] {
-        QString f = QFileDialog::getOpenFileName(this, "dumpcap seç", exePath_->text(),
-#ifdef Q_OS_WIN
-                                                 "dumpcap.exe (dumpcap.exe);;Programlar (*.exe)"
-#else
-                                                 "dumpcap (dumpcap);;Tüm dosyalar (*)"
-#endif
-        );
-        if (f.isEmpty()) return;
-        exePath_->setText(f);
-        cap_->setExecutable(f);
-        emit dumpcapPathChanged(f);
-        refreshInterfaces();
-    });
-    connect(exePath_, &QLineEdit::editingFinished, this, [this] {
-        cap_->setExecutable(exePath_->text().trimmed());
-        emit dumpcapPathChanged(exePath_->text().trimmed());
-    });
     connect(start_, &QPushButton::clicked, this, &CapturePage::startCapture);
-    connect(stop_, &QPushButton::clicked, this, [this] {
-        status_->setText("Durduruluyor…");
-        stop_->setEnabled(false);
-        cap_->stop();
+    connect(stop_, &QPushButton::clicked, this, &CapturePage::stopCapture);
+    connect(cap_, &LiveCapture::progress, this, [this](const LiveCapture::Status& st) {
+        QLocale loc(QLocale::Turkish);
+        elapsed_->setText(QString("Süre: %1 sn").arg(st.elapsedMs / 1000));
+        packets_->setText("Paket: " + loc.toString(st.packets));
+        size_->setText("Veri: " + s(formatBytes(static_cast<uint64_t>(st.bytes))) +
+                       (st.dropped > 0 ? QString("  ·  kayıp: %1").arg(st.dropped) : QString()));
+        if (st.running) status_->setText(QString("Yakalanıyor  ·  %1").arg(st.engine));
+        if (durationSet_ > 0) bar_->setValue(static_cast<int>(std::min<qint64>(100, st.elapsedMs / 10 / durationSet_)));
     });
-    connect(cap_, &DumpcapCapture::interfacesReady, this, [this](const QVector<CaptureInterface>& list, const QString& err) {
-        iface_->clear();
-        for (const auto& itf : list) iface_->addItem(itf.label(), itf.index);
-        // prefer Wi-Fi / Ethernet adapters
-        for (int i = 0; i < iface_->count(); ++i)
-        {
-            QString t = iface_->itemText(i).toLower();
-            if (t.contains("wi-fi") || t.contains("wlan") || t.contains("ethernet") || t.startsWith("eth") || t.startsWith("en"))
-            {
-                iface_->setCurrentIndex(i);
-                break;
-            }
-        }
-        start_->setEnabled(!list.isEmpty());
-        status_->setText(err.isEmpty() ? QString("%1 arayüz bulundu").arg(list.size()) : err);
-    });
-    connect(cap_, &DumpcapCapture::progress, this, [this](int sec, qint64 pk, qint64 bytes) {
-        elapsed_->setText(QString("Süre: %1 sn").arg(sec));
-        packets_->setText(pk > 0 ? QString("Paket: %1").arg(pk) : QString("Paket: -"));
-        size_->setText("Dosya: " + QString::fromStdString(formatBytes(static_cast<uint64_t>(bytes))));
-        if (durationSet_ > 0) bar_->setValue(std::min(100, sec * 100 / durationSet_));
-        double kbps = static_cast<double>(std::max<qint64>(0, bytes - lastSize_)) / 1024.0 / 0.5;
-        lastSize_ = bytes;
-        series_.push_back(kbps);
-        chart_->setSeries(series_, "KB/sn", 0.5); // DumpcapCapture emits progress every 500 ms
-    });
-    connect(cap_, &DumpcapCapture::finished, this, [this](const QString& file, bool ok, const QString& msg) {
+    connect(cap_, &LiveCapture::finished, this, [this](bool ok, const QString& msg) {
         setRunning(false);
         bar_->setValue(ok ? 100 : 0);
-        status_->setText(ok ? "Yakalama tamamlandı, analiz ediliyor" : ("Hata: " + msg));
-        if (ok) emit captureFinished(file);
+        status_->setText(ok ? "Yakalama tamamlandı" : msg);
+        status_->setToolTip(msg);
+        emit captureFinished(ok);
+        if (!ok) QMessageBox::warning(this, "Yakalama yapılamadı", msg);
     });
 }
 
-void CapturePage::setDumpcapPath(const QString& p)
+bool CapturePage::running() const { return cap_->running(); }
+
+NetInterface CapturePage::currentInterface() const
 {
-    QString found = DumpcapCapture::locate(p);
-    exePath_->setText(found);
-    cap_->setExecutable(found);
+    int i = iface_->currentIndex();
+    return i >= 0 && i < static_cast<int>(interfaces_.size()) ? interfaces_[static_cast<size_t>(i)] : NetInterface();
 }
 
-QString CapturePage::dumpcapPath() const { return exePath_->text(); }
-bool CapturePage::running() const { return cap_->running(); }
+void CapturePage::updateEngineNote()
+{
+#ifdef Q_OS_WIN
+    engine_->setText(method_ && method_->currentData().toString() == "auto"
+                         ? "Bilgisayarınızda Npcap bulundu, yakalama onunla yapılacak."
+                         : "Ek program gerekmez: yakalama, Windows'un kendi paket izleme bileşeniyle yapılır. Başlattığınızda "
+                           "Windows yönetici izni ister.");
+#else
+    engine_->setText("Yakalama için yönetici (root) yetkisi gerekir.");
+#endif
+    engine_->setText(engine_->text() + " Yalnızca izinli olduğunuz ağlarda yakalama yapın.");
+}
+
+void CapturePage::setRate(const Stats& stats, bool complete)
+{
+    if (stats.perSecond.empty()) return;
+    const int64_t first = stats.perSecond.begin()->first;
+    // Paketler toplu geldiğinden son saniye henüz eksik olabilir; canlıyken çizilmez.
+    const int64_t n = stats.perSecond.rbegin()->first - first + (complete ? 1 : 0);
+    if (n < 1) return;
+    const int64_t step = (n + 599) / 600;
+    QVector<double> v(static_cast<int>((n + step - 1) / step), 0.0);
+    for (const auto& kv : stats.perSecond)
+    {
+        const int64_t i = (kv.first - first) / step;
+        if (i < v.size()) v[static_cast<int>(i)] += static_cast<double>(kv.second.bytes) / 1024.0 / static_cast<double>(step);
+    }
+    chart_->setSeries(v, "KB/sn", static_cast<double>(step));
+}
 
 void CapturePage::refreshInterfaces()
 {
-    status_->setText("Arayüzler alınıyor…");
-    cap_->setExecutable(exePath_->text().trimmed());
-    cap_->requestInterfaces();
+    if (running()) return;
+    QString keep = iface_->currentIndex() >= 0 ? iface_->currentData().toString() : QString();
+    interfaces_.clear();
+    iface_->clear();
+    for (auto& n : listInterfaces())
+    {
+        if (!n.up || n.loopback) continue;
+        QString label = s(n.name);
+        if (!n.ipv4.empty()) label += "  ·  " + s(n.ipv4.toString());
+        if (!n.description.empty() && n.description != n.name) label += "  ·  " + s(n.description);
+        iface_->addItem(label, s(n.id));
+        interfaces_.push_back(n);
+    }
+    int idx = iface_->findData(keep);
+    if (idx >= 0) iface_->setCurrentIndex(idx);
+    start_->setEnabled(!interfaces_.empty());
+    status_->setText(interfaces_.empty() ? "Etkin ağ bağlantısı bulunamadı" : "Hazır");
+    updateEngineNote();
 }
 
 void CapturePage::startCapture()
 {
+    if (running()) return;
+    if (interfaces_.empty()) refreshInterfaces();
     if (iface_->currentIndex() < 0) return;
     durationSet_ = duration_->value();
-    series_.clear();
-    lastSize_ = 0;
     chart_->clear();
-    bar_->setRange(0, durationSet_ > 0 ? 100 : 0); // indeterminate when unlimited
-    if (!cap_->start(iface_->currentData().toInt(), durationSet_, bpf_->text()))
+    status_->setText("Başlatılıyor…");
+    bar_->setRange(0, durationSet_ > 0 ? 100 : 0);
+    setRunning(true);
+    QString err = cap_->start(currentInterface(), durationSet_, method_ ? method_->currentData().toString() : "auto");
+    if (!err.isEmpty())
     {
-        status_->setText("Yakalama başlatılamadı.");
+        setRunning(false);
+        status_->setText(err);
         return;
     }
-    status_->setText("Yakalanıyor: " + iface_->currentText());
-    setRunning(true);
+    emit captureStarted(cap_->outputFile(), currentInterface());
+}
+
+void CapturePage::stopCapture()
+{
+    if (!running()) return;
+    status_->setText("Durduruluyor…");
+    stop_->setEnabled(false);
+    cap_->stop();
 }
 
 void CapturePage::setRunning(bool on)
@@ -996,7 +1000,6 @@ void CapturePage::setRunning(bool on)
     stop_->setEnabled(on);
     iface_->setEnabled(!on);
     duration_->setEnabled(!on);
-    bpf_->setEnabled(!on);
+    if (method_) method_->setEnabled(!on);
     if (!on) bar_->setRange(0, 100);
-    emit busyChanged(on);
 }

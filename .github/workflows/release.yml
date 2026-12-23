@@ -1,4 +1,4 @@
-name: Windows kurulum dosyası
+name: Windows kurulumu ve deneme
 
 on:
   push:
@@ -29,41 +29,52 @@ jobs:
         run: |
           set QTDIR=%QT_ROOT_DIR%
           call packaging\build_windows.bat
-      - name: Kurulumu dene
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $setup = Get-ChildItem packaging/Output/*.exe | Select-Object -First 1
-          if (-not $setup) { throw 'Kurulum dosyası oluşmadı' }
-          if (-not (Test-Path dist/vcruntime140.dll)) { throw 'VC++ DLL eksik' }
-          $app = Join-Path $env:RUNNER_TEMP 'kurulu'
-          $p = Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',"/DIR=$app" -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Kurulum hata kodu: $($p.ExitCode)" }
-          # Qt ve MSVC klasörleri PATH'te olmadan çalışmalı
-          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          foreach ($v in 'QT_PLUGIN_PATH','QT_ROOT_DIR','QML2_IMPORT_PATH') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
-          & "$app\agkalkan-cli.exe" samples\demo_saldirilar.pcapng -q
-          if ($LASTEXITCODE -ne 0) { throw 'CLI çalışmadı' }
-          $g = Start-Process "$app\AgKalkan.exe" -ArgumentList (Resolve-Path samples\demo_saldirilar.pcapng).Path -PassThru
-          Start-Sleep 8
-          $g.Refresh()
-          if ($g.HasExited) { throw "Arayüz kapandı: $($g.ExitCode)" }
-          Write-Host "Pencere: $($g.MainWindowTitle)"
-          if ($g.MainWindowTitle -notlike '*demo_saldirilar*') { throw 'Demo dosyası arayüzde açılmadı' }
-          Stop-Process -Id $g.Id
       - uses: actions/upload-artifact@v4
         with:
           name: kurulum
-          path: packaging/Output/*.exe
+          path: |
+            packaging/Output/*.exe
+            packaging/Output/*.zip
+
+  # Qt, Visual Studio ayarı ve Npcap olmayan ayrı makinelerde kurulu uygulamayı dener.
+  test:
+    needs: installer
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kurulum
+          path: indirilen
+      - name: Kur, yakala, tara, kaldır
+        shell: pwsh
+        run: ./packaging/test_installed.ps1 -Setup (Get-ChildItem indirilen -Recurse -Filter *kurulum.exe).FullName -Portable (Get-ChildItem indirilen -Recurse -Filter *.zip).FullName -Shots "$PWD/shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran-${{ matrix.os }}
+          path: shots
+
+  release:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kurulum
+          path: indirilen
+      - name: Özetleri hesapla
+        run: cd indirilen && ls -la && sha256sum *.exe *.zip | tee SHA256SUMS.txt
       - name: Sürümü yayınla
         if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
         run: |
-          $setup = (Get-ChildItem packaging/Output/*.exe | Select-Object -First 1).FullName
-          $tag = $env:GITHUB_REF_NAME
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -ne 0) { gh release create $tag --title "AgKalkan $tag" --notes-file docs/surum-notu.md }
-          gh release upload $tag $setup samples/demo_saldirilar.pcapng --clobber
-          exit $LASTEXITCODE
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "AgKalkan $TAG" --notes-file docs/surum-notu.md
+          gh release upload "$TAG" indirilen/* samples/demo_saldirilar.pcapng --clobber

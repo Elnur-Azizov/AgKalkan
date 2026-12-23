@@ -51,6 +51,8 @@ public:
     };
 
     bool open(const std::filesystem::path& path);
+    // Canlı yakalama: dosya büyürken okur; yarım kalan son blok bir sonraki çağrıya bırakılır.
+    void setFollow(bool on) { follow_ = on; }
     void close();
 
     // Returns false at end of file or on fatal error (see error()).
@@ -91,11 +93,13 @@ private:
     std::ifstream in_;
     Format format_ = Format::None;
     bool bigEndian_ = false;
+    bool follow_ = false;
     uint32_t snapLen_ = 0;
     uint16_t pcapLinkType_ = 0;
     std::vector<Interface> interfaces_;
     uint64_t fileSize_ = 0;
     uint64_t pos_ = 0;
+    uint64_t blockStart_ = 0;
     std::string error_;
     std::string warning_;
     std::vector<uint8_t> block_;
