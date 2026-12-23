@@ -27,6 +27,11 @@ copy out\build\release\agkalkan-cli.exe dist\ >nul
 copy LICENSE dist\LICENSE.txt >nul
 "%QTDIR%\bin\windeployqt.exe" --release --no-translations --no-opengl-sw dist\AgKalkan.exe || exit /b 1
 
+rem Visual C++ calisma zamani DLL'leri (hedef bilgisayarda kurulu olmayabilir)
+if exist dist\vc_redist.x64.exe del dist\vc_redist.x64.exe
+for /d %%d in ("%VCToolsRedistDir%x64\Microsoft.VC*.CRT") do copy "%%d\*.dll" dist\ >nul
+if not exist dist\vcruntime140.dll echo [UYARI] Visual C++ calisma zamani DLL'leri kopyalanamadi.
+
 set ISCC="%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
     %ISCC% packaging\AgKalkan.iss || exit /b 1
