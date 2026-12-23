@@ -202,6 +202,24 @@ void decodeDns(Ctx& c, size_t off, size_t end, Proto which)
     }
     c.p.info = info;
 
+    if (resp && c.opt.names && qd <= 1)
+    {
+        size_t pos = qd ? next + 4 : 12;
+        for (int i = 0; i < an && i < 64; ++i)
+        {
+            std::string owner;
+            size_t after = pos;
+            if (!Decoder::parseDnsName(m, mlen, pos, owner, after) || after + 10 > mlen) break;
+            uint16_t type = be16(m + after);
+            size_t rd = after + 10, rlen = be16(m + after + 8);
+            if (rd + rlen > mlen) break;
+            const std::string name = which == Proto::DNS && !c.p.host.empty() ? c.p.host : clean(owner, 255);
+            if (type == 1 && rlen == 4) c.opt.names->emplace_back(IpAddr::v4(m + rd), name);
+            if (type == 28 && rlen == 16) c.opt.names->emplace_back(IpAddr::v6(m + rd), name);
+            pos = rd + rlen;
+        }
+    }
+
     c.layer(protoName(which), off, mlen);
     c.field("İşlem kimliği", hex16(id));
     c.field("Tür", resp ? "Yanıt" : "Sorgu");
@@ -357,6 +375,7 @@ bool decodeTls(Ctx& c, size_t off, size_t end)
             if (tlsSni(r + 5, n - 5, sni))
             {
                 c.p.host = sni;
+                if (c.opt.names) c.opt.names->emplace_back(c.p.dst, sni);
                 c.p.info = "Client Hello (SNI=" + sni + ")";
                 c.field("Sunucu adı (SNI)", sni);
             }
@@ -479,6 +498,7 @@ bool decodeHttp(Ctx& c, size_t off, size_t end)
     }
     std::string host = clean(headerValue(withNl, lowerPayload, "Host"), 255);
     c.p.host = host;
+    if (c.opt.names && !host.empty()) c.opt.names->emplace_back(c.p.dst, host.substr(0, host.find(':')));
     std::string url = path;
     if (!host.empty() && !path.empty() && path[0] == '/') url = "http://" + host + path;
     std::string safeUrl = redactSecrets(url);

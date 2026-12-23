@@ -8,6 +8,7 @@
 #include <QPixmap>
 #include <QSettings>
 
+#include "agk/netinfo.h"
 #include "mainwindow.h"
 #include "theme.h"
 
@@ -67,13 +68,23 @@ int main(int argc, char* argv[])
 #endif
     app.setFont(f);
 
+    {
+        const QString oui = QApplication::applicationDirPath() + "/oui.txt";
+#ifdef Q_OS_WIN
+        agk::OuiDb::instance().load(oui.toStdWString());
+#else
+        agk::OuiDb::instance().load(oui.toStdString());
+#endif
+    }
+
     QSettings settings("AgKalkan", "AgKalkan");
     Theme::apply(app, settings.value("ui/dark", false).toBool());
 
     MainWindow w;
     w.show();
     const QStringList args = QApplication::arguments();
-    if (args.size() > 1) w.openFile(args.at(1));
+    if (args.contains("--live")) w.startLive();
+    else if (args.size() > 1 && !args.at(1).startsWith('-')) w.openFile(args.at(1));
 #ifdef AGK_DEV_SCREENSHOTS
     if (qEnvironmentVariableIsSet("AGK_SHOT_DIR"))
     {

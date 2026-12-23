@@ -1,0 +1,66 @@
+name: v3 deneme
+
+on:
+  push:
+    branches: [v3]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Inno Setup yoksa kur
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+      - name: Derle ve paketle
+        shell: cmd
+        run: |
+          set QTDIR=%QT_ROOT_DIR%
+          call packaging\build_windows.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kurulum
+          path: |
+            packaging/Output/*.exe
+            packaging/Output/*.zip
+
+  # Qt, Visual Studio ayarı ve Npcap olmayan ayrı makinelerde kurulu uygulamayı dener.
+  test:
+    needs: installer
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kurulum
+          path: indirilen
+      - name: Kur, yakala, tara, kaldır
+        shell: pwsh
+        run: ./packaging/test_installed.ps1 -Setup (Get-ChildItem indirilen -Recurse -Filter *kurulum.exe).FullName -Shots "$PWD/shots"
+      - name: Görüntüleri günlüğe yaz
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem shots -Filter *.jpg) { Write-Host "@@BEGIN $($f.BaseName)"; $b=[Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)); for($i=0;$i -lt $b.Length;$i+=4000){ Write-Host ('@@'+$b.Substring($i,[Math]::Min(4000,$b.Length-$i))) }; Write-Host '@@END' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ekran-${{ matrix.os }}
+          path: shots
+

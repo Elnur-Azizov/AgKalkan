@@ -63,6 +63,7 @@ public:
     using QAbstractTableModel::QAbstractTableModel;
 
     void setResult(ResultPtr r);
+    void appendNew(); // canlı yakalamada result'a eklenen paketleri gösterir
     bool setFilter(const QString& text, QString* error);
     int rowCount(const QModelIndex& parent = {}) const override;
     int columnCount(const QModelIndex& parent = {}) const override;
@@ -77,6 +78,8 @@ public:
 private:
     ResultPtr result_;
     std::vector<uint32_t> rows_; // indexes into result_->packets
+    size_t seen_ = 0;
+    PacketFilter filter_;
     int sortColumn_ = ColNo;
     Qt::SortOrder sortOrder_ = Qt::AscendingOrder;
 };
@@ -119,6 +122,7 @@ public:
     {
         ColA,
         ColB,
+        ColApp,
         ColProto,
         ColPackets,
         ColBytes,

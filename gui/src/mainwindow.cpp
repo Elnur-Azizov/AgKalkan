@@ -25,6 +25,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include "agk/report.h"
+#include "netpages.h"
 #include "pages.h"
 #include "theme.h"
 
@@ -61,7 +62,9 @@ const PageInfo kPages[] = {
     {"Paketler", "Paketler", "Tüm paketler, katman ayrıntısı ve ham bayt görünümü"},
     {"Konuşmalar", "Konuşmalar", "Uç noktalar arasındaki akışlar (5'li demet)"},
     {"İstatistikler", "İstatistikler", "Adresler, servisler, alan adları ve protokoller"},
-    {"Canlı yakalama", "Canlı yakalama", "dumpcap ile ağ arayüzünden yakalama ve otomatik analiz"},
+    {"Canlı yakalama", "Canlı yakalama", "Ağ trafiğini anlık olarak izleyin; sonuçlar diğer sayfalarda canlı güncellenir"},
+    {"Uygulamalar", "Uygulamalar", "Hangi uygulama nereye bağlanıyor?"},
+    {"Ağdaki cihazlar", "Ağdaki cihazlar", "Aynı ağa bağlı cihazlar ve üreticileri"},
 };
 
 } // namespace
@@ -81,7 +84,8 @@ MainWindow::MainWindow() : settings_("AgKalkan", "AgKalkan")
     buildUi();
     switchTo(PageOverview);
     overview_->setRecentFiles(settings_.value("recent").toStringList());
-    capture_->setDumpcapPath(settings_.value("capture/dumpcap").toString());
+    liveTimer_.setInterval(250);
+    connect(&liveTimer_, &QTimer::timeout, this, &MainWindow::liveTick);
 
     QByteArray geo = settings_.value("ui/geometry").toByteArray();
     if (!geo.isEmpty()) restoreGeometry(geo);
@@ -111,7 +115,9 @@ void MainWindow::buildUi()
     conversations_ = new ConversationsPage(pages_);
     stats_ = new StatsPage(pages_);
     capture_ = new CapturePage(pages_);
-    for (QWidget* w : std::initializer_list<QWidget*>{overview_, alerts_, packets_, conversations_, stats_, capture_})
+    apps_ = new AppsPage(pages_);
+    devices_ = new DevicesPage(pages_);
+    for (QWidget* w : std::initializer_list<QWidget*>{overview_, alerts_, packets_, conversations_, stats_, capture_, apps_, devices_})
         pages_->addWidget(w);
     v->addWidget(pages_, 1);
     h->addWidget(right, 1);
@@ -140,7 +146,11 @@ void MainWindow::buildUi()
     });
     connect(overview_, &OverviewPage::openFileRequested, this, &MainWindow::chooseFile);
     connect(overview_, &OverviewPage::openRecentRequested, this, &MainWindow::openFile);
-    connect(overview_, &OverviewPage::captureRequested, this, [this] { switchTo(PageCapture); });
+    connect(overview_, &OverviewPage::captureRequested, this, &MainWindow::startLive);
+    connect(apps_, &AppsPage::filterPackets, this, [this](const QString& f) {
+        switchTo(PagePackets);
+        packets_->setFilterText(f);
+    });
     connect(overview_, &OverviewPage::showAllAlerts, this, [this] { switchTo(PageAlerts); });
     connect(overview_, &OverviewPage::alertActivated, this, [this](int idx) {
         switchTo(PageAlerts);
@@ -156,9 +166,8 @@ void MainWindow::buildUi()
     };
     connect(conversations_, &ConversationsPage::filterPackets, this, toPackets);
     connect(stats_, &StatsPage::filterPackets, this, toPackets);
-    connect(capture_, &CapturePage::captureFinished, this, &MainWindow::openFile);
-    connect(capture_, &CapturePage::dumpcapPathChanged, this,
-            [this](const QString& p) { settings_.setValue("capture/dumpcap", p); });
+    connect(capture_, &CapturePage::captureStarted, this, &MainWindow::beginLive);
+    connect(capture_, &CapturePage::captureFinished, this, &MainWindow::endLive);
 }
 
 QWidget* MainWindow::buildSidebar()
@@ -192,10 +201,12 @@ QWidget* MainWindow::buildSidebar()
         nav_[page] = b;
         l->addWidget(b);
     };
+    section("CANLI");
+    add(PageCapture);
+    add(PageApps);
+    add(PageDevices);
     section("ANALİZ");
     for (int p = PageOverview; p <= PageStats; ++p) add(p);
-    section("ARAÇLAR");
-    add(PageCapture);
     l->addStretch();
 
     fileLabel_ = new QLabel(side);
@@ -228,6 +239,9 @@ QWidget* MainWindow::buildHeader()
     openBtn_->setObjectName("Primary");
     openBtn_->setShortcut(QKeySequence::Open);
     openBtn_->setToolTip("pcap / pcapng dosyası aç (Ctrl+O)");
+    stopLiveBtn_ = new QPushButton("Yakalamayı durdur", hdr);
+    stopLiveBtn_->hide();
+    connect(stopLiveBtn_, &QPushButton::clicked, this, [this] { capture_->stopCapture(); });
     reportBtn_ = new QPushButton("Rapor oluştur", hdr);
     reportBtn_->setEnabled(false);
     reportBtn_->setToolTip("HTML, CSV ve JSON raporlarını bir klasöre yaz");
@@ -275,6 +289,7 @@ QWidget* MainWindow::buildHeader()
     connect(about, &QAction::triggered, this, &MainWindow::showAbout);
     menuBtn_->setMenu(menu);
 
+    l->addWidget(stopLiveBtn_);
     l->addWidget(reportBtn_);
     l->addWidget(openBtn_);
     l->addWidget(menuBtn_);
@@ -291,7 +306,10 @@ void MainWindow::switchTo(int page)
         if (nav_[i]) nav_[i]->setChecked(i == page);
     title_->setText(QString::fromUtf8(kPages[page].title));
     subtitle_->setText(QString::fromUtf8(kPages[page].subtitle));
-    if (page == PageCapture && !capture_->running() && capture_->dumpcapPath().size()) capture_->refreshInterfaces();
+    if (page == PageCapture) capture_->refreshInterfaces();
+    if (page == PageDevices) devices_->refreshInterfaces();
+    apps_->setActive(page == PageApps);
+    if (live_) refreshCurrentPage();
 }
 
 void MainWindow::updateNavCounts()
@@ -302,6 +320,98 @@ void MainWindow::updateNavCounts()
     nav_[PageAlerts]->setText(withCount(kPages[PageAlerts].nav, result_->alerts.size()));
     nav_[PagePackets]->setText(withCount(kPages[PagePackets].nav, static_cast<size_t>(result_->totalPackets)));
     nav_[PageConversations]->setText(withCount(kPages[PageConversations].nav, result_->stats.conversations().size()));
+}
+
+// ----------------------------------------------------------------- live
+
+void MainWindow::startLive()
+{
+    switchTo(PageCapture);
+    capture_->startCapture();
+}
+
+void MainWindow::beginLive(const QString& file, const NetInterface& itf)
+{
+    AnalysisOptions opt;
+    opt.maxStoredPackets = 1000000;
+    live_ = std::make_unique<LiveSession>(toPath(file), opt);
+    localAddresses_ = itf.addresses;
+    liveTicks_ = 0;
+    liveConversations_ = liveAlerts_ = 0;
+    pendingFile_ = file;
+    setResult(live_->result());
+    openBtn_->setEnabled(false);
+    reportBtn_->setEnabled(false);
+    stopLiveBtn_->show();
+    statusLabel_->setText("Canlı yakalama başlatılıyor…");
+    liveTimer_.start();
+}
+
+void MainWindow::liveTick()
+{
+    if (!live_) return;
+    ++liveTicks_;
+    live_->pump(80);
+    // Kısa süren bağlantıların sahibini kaçırmamak için yeni konuşma görülünce hemen eşle.
+    const size_t conv = result_->stats.conversations().size();
+    if (conv != liveConversations_ || liveTicks_ % 8 == 0)
+    {
+        liveConversations_ = conv;
+        live_->attachProcesses(listConnections(), localAddresses_);
+    }
+    if (current_ == PagePackets) packets_->refreshLive();
+    if (liveTicks_ % 8 == 0)
+    {
+        live_->updateAlerts();
+        // Uyarı vektörü değişti: modeli görünür olmasa da tazele.
+        alerts_->refreshLive();
+        if (result_->alerts.size() > liveAlerts_ && current_ != PageAlerts)
+            statusBar()->showMessage(QString("Yeni uyarı: %1").arg(QString::fromStdString(result_->alerts.front().title)), 6000);
+        liveAlerts_ = result_->alerts.size();
+        updateNavCounts();
+        if (capture_->running())
+            statusLabel_->setText(QString("Canlı yakalama sürüyor: %1 paket, %2 uyarı").arg(result_->totalPackets).arg(result_->alerts.size()));
+        updateFileLabel();
+        if (current_ != PageStats || liveTicks_ % 16 == 0) refreshCurrentPage();
+    }
+}
+
+void MainWindow::refreshCurrentPage()
+{
+    switch (current_)
+    {
+    case PageOverview: overview_->setResult(result_); break;
+    case PagePackets: packets_->refreshLive(); break;
+    case PageConversations: conversations_->refreshLive(); break;
+    case PageStats: stats_->refreshLive(result_); break;
+    default: break;
+    }
+}
+
+void MainWindow::endLive(bool ok)
+{
+    if (!live_) return;
+    liveTimer_.stop();
+    while (live_->pump(200) > 0) {}
+    live_->attachProcesses(listConnections(), localAddresses_);
+    live_->updateAlerts();
+    live_.reset();
+    stopLiveBtn_->hide();
+    openBtn_->setEnabled(true);
+    if (!ok && result_->totalPackets == 0)
+    {
+        setResult(nullptr);
+        setWindowTitle("AgKalkan");
+        fileLabel_->clear();
+        statusLabel_->setText("Yakalama yapılamadı.");
+        return;
+    }
+    const int page = current_;
+    setResult(result_);
+    reportBtn_->setEnabled(true);
+    addRecent(pendingFile_);
+    statusLabel_->setText(QString("Yakalama bitti: %1 paket, %2 uyarı").arg(result_->totalPackets).arg(result_->alerts.size()));
+    if (page == PageCapture) switchTo(PageOverview);
 }
 
 // ------------------------------------------------------------- analysis
@@ -325,7 +435,7 @@ void MainWindow::setBusy(bool busy, const QString& text)
 
 void MainWindow::openFile(const QString& path)
 {
-    if (watcher_->isRunning()) return;
+    if (watcher_->isRunning() || live_) return;
     if (!QFileInfo::exists(path))
     {
         QMessageBox::warning(this, "Dosya bulunamadı", path);
@@ -387,15 +497,20 @@ void MainWindow::setResult(ResultPtr r)
     packets_->setResult(result_);
     conversations_->setResult(result_);
     stats_->setResult(result_);
+    apps_->setResult(result_);
     updateNavCounts();
     if (result_)
     {
-        QString name = fromPath(result_->file.filename());
-        QString shown = fileLabel_->fontMetrics().elidedText(name, Qt::ElideMiddle, 184);
-        fileLabel_->setText(QString("%1\n%2").arg(shown, QString::fromStdString(formatBytes(result_->fileSize))));
+        updateFileLabel();
         fileLabel_->setToolTip(fromPath(result_->file));
-        setWindowTitle(QString("%1 — AgKalkan").arg(name));
+        setWindowTitle(live_ ? QString("Canlı yakalama — AgKalkan") : QString("%1 — AgKalkan").arg(fromPath(result_->file.filename())));
     }
+}
+
+void MainWindow::updateFileLabel()
+{
+    QString shown = fileLabel_->fontMetrics().elidedText(fromPath(result_->file.filename()), Qt::ElideMiddle, 184);
+    fileLabel_->setText(QString("%1\n%2").arg(shown, QString::fromStdString(formatBytes(result_->fileSize))));
 }
 
 void MainWindow::addRecent(const QString& path)
@@ -466,7 +581,7 @@ void MainWindow::setDark(bool dark)
 void MainWindow::showAbout()
 {
     QMessageBox::about(this, "AgKalkan hakkında",
-                       QString("<b>AgKalkan %1</b><br>pcap / pcapng trafik analizi ve kural tabanlı saldırı tespiti."
+                       QString("<b>AgKalkan %1</b><br>Canlı ağ izleme, pcap / pcapng analizi ve kural tabanlı saldırı tespiti."
                                "<br><br>Çözümlenen protokoller: Ethernet, VLAN, ARP, IPv4/IPv6, ICMP, TCP, UDP, DNS, "
                                "DHCP, HTTP, TLS (SNI), FTP, POP3, IMAP, SMTP, SSH, QUIC.<br><br>"
                                "Yalnızca izinli olduğunuz ağlarda kullanın.")
@@ -506,29 +621,46 @@ void MainWindow::closeEvent(QCloseEvent* e)
 }
 
 #ifdef AGK_DEV_SCREENSHOTS
+#include <QElapsedTimer>
 #include <QEventLoop>
 void MainWindow::devScreenshots(const QString& dir)
 {
-    auto pump = [] {
-        for (int i = 0; i < 20; ++i) QApplication::processEvents();
+    auto wait = [](int ms) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < ms) QApplication::processEvents(QEventLoop::AllEvents, 20);
     };
+    const char* names[] = {"overview", "alerts", "packets", "conversations", "stats", "capture", "apps", "devices"};
+    if (qEnvironmentVariableIsSet("AGK_DEV_LIVE"))
+    {
+        startLive();
+        wait(6000);
+        for (int i : {int(PageCapture), int(PageApps), int(PagePackets), int(PageConversations), int(PageOverview)})
+        {
+            switchTo(i);
+            wait(2600);
+            grab().save(QString("%1/live_%2.png").arg(dir, names[i]));
+        }
+        capture_->stopCapture();
+        wait(2500);
+        grab().save(dir + "/live_done.png");
+        switchTo(PageDevices);
+        devices_->startScan();
+        wait(20000);
+        grab().save(dir + "/live_devices.png");
+        return;
+    }
     while (watcher_->isRunning()) QApplication::processEvents(QEventLoop::AllEvents, 50);
-    pump();
-    const char* names[] = {"1_overview", "2_alerts", "3_packets", "4_conversations", "5_stats", "6_capture"};
+    resize(1320, 880);
+    wait(100);
     for (int pass = 0; pass < 2; ++pass)
     {
         if (pass == 1) setDark(true);
         for (int i = 0; i < PageCount; ++i)
         {
             switchTo(i);
-            if (i == PagePackets && result_ && !result_->packets.empty())
-            {
-                uint32_t n = 1;
-                for (const auto& p : result_->packets)
-                    if (p.proto == agk::Proto::HTTP || p.proto == agk::Proto::TLS || p.proto == agk::Proto::FTP) { n = p.number; break; }
-                packets_->goToPacket(n);
-            }
-            pump();
+            if (i == PagePackets && result_ && !result_->packets.empty()) packets_->goToPacket(2);
+            wait(150);
             grab().save(QString("%1/%2%3.png").arg(dir, names[i], pass ? "_dark" : ""));
         }
     }

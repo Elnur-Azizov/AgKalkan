@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "agk/analyzer.h"
+#include "agk/capture.h"
 #include "agk/decoder.h"
 #include "agk/pcap_reader.h"
 #include "agk/report.h"
@@ -456,6 +457,126 @@ TEST(credentials_combined_and_masked)
         CHECK(a->evidence.find("alice") != std::string::npos);
         CHECK(a->evidence.find("s3cret99") == std::string::npos); // masked by default
     }
+}
+
+// --------------------------------------------------------- live capture ---
+
+TEST(wifi_frames_become_ethernet)
+{
+    Bytes ip = ipv4(ip4("192.168.1.5"), ip4("1.1.1.1"), 17, udp(5000, 53, dnsQuery(1, "example.org")));
+    auto frame = [&](bool toDs, bool qos, bool protectedIv) {
+        Bytes f{static_cast<uint8_t>(qos ? 0x88 : 0x08), static_cast<uint8_t>((toDs ? 1 : 2) | (protectedIv ? 0x40 : 0)), 0, 0};
+        Bytes bssid = mac(9), sta = mac(5), dst = mac(7);
+        for (const Bytes& a : toDs ? std::vector<Bytes>{bssid, sta, dst} : std::vector<Bytes>{sta, bssid, dst})
+            f.insert(f.end(), a.begin(), a.end());
+        f.push_back(0);
+        f.push_back(0);
+        if (qos) f.insert(f.end(), {0, 0});
+        if (protectedIv) f.insert(f.end(), 8, 0x11);
+        f.insert(f.end(), {0xAA, 0xAA, 0x03, 0, 0, 0, 0x08, 0x00});
+        f.insert(f.end(), ip.begin(), ip.end());
+        return f;
+    };
+    for (int i = 0; i < 8; ++i)
+    {
+        Bytes f = frame(i & 1, i & 2, i & 4), out;
+        CHECK(wifiToEthernet(f.data(), f.size(), out));
+        Packet p = decodeFrame(out);
+        CHECK_EQ(p.host, std::string("example.org"));
+        CHECK_EQ(macToString(p.srcMac), macToString((i & 1) ? MacAddr{2, 0, 0, 0, 0, 5} : MacAddr{2, 0, 0, 0, 0, 7}));
+        for (size_t n = 0; n < f.size(); ++n) // kesik çerçeveler taşma yapmamalı
+        {
+            Bytes cut(f.begin(), f.begin() + static_cast<std::ptrdiff_t>(n));
+            wifiToEthernet(cut.data(), cut.size(), out);
+        }
+    }
+    Bytes beacon(60, 0);
+    beacon[0] = 0x80;
+    Bytes out;
+    CHECK(!wifiToEthernet(beacon.data(), beacon.size(), out));
+}
+
+TEST(duplicate_reports_filtered_but_retransmissions_kept)
+{
+    DuplicateFilter d;
+    Bytes a(60, 1), b(60, 2);
+    CHECK(d.accept(1000, 4, a.data(), a.size()));
+    CHECK(!d.accept(1020, 1, a.data(), a.size()));    // aynı paket, alt katman
+    CHECK(d.accept(1030, 4, b.data(), b.size()));
+    CHECK(d.accept(5000, 4, a.data(), a.size()));     // yeniden iletim
+    CHECK(!d.accept(5010, 1, a.data(), a.size()));
+    CHECK(d.accept(900000, 1, a.data(), a.size()));   // çok sonra
+}
+
+TEST(live_session_follows_growing_file)
+{
+    fs::path src = tmpFile("live_src.pcapng"), dst = tmpFile("live_dst.pcapng");
+    {
+        PcapngWriter w;
+        CHECK(w.open(src, LINK_ETHERNET, "Wi-Fi ş"));
+        for (int i = 0; i < 40; ++i)
+        {
+            Frame f = tcpFrame(T0 + i * 1000, "10.0.0.5", "10.0.0.9", static_cast<uint16_t>(40000 + i), 80, TCP_PSH | TCP_ACK,
+                               "GET / HTTP/1.1\r\nHost: canli.test\r\n\r\n");
+            w.write(f.tsUs, f.data.data(), static_cast<uint32_t>(f.data.size()), static_cast<uint32_t>(f.data.size()));
+        }
+        CHECK_EQ(w.packets(), static_cast<uint64_t>(40));
+    }
+    std::ifstream in(src, std::ios::binary);
+    std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    fs::remove(dst);
+    LiveSession s(dst);
+    CHECK_EQ(s.pump(1000), static_cast<size_t>(0));
+    std::ofstream o(dst, std::ios::binary);
+    for (size_t i = 0; i < all.size(); i += 37) // blok ortasında kesilen parçalar
+    {
+        o.write(all.data() + i, static_cast<std::streamsize>(std::min<size_t>(37, all.size() - i)));
+        o.flush();
+        s.pump(1000);
+    }
+    auto r = s.result();
+    CHECK_EQ(r->totalPackets, static_cast<uint64_t>(40));
+    CHECK_EQ(r->stats.conversations().size(), static_cast<size_t>(40));
+    CHECK_EQ(r->stats.nameOf(IpAddr::v4(ip4("10.0.0.9").data())), std::string("canli.test"));
+    AnalysisResult full = analyzeFile(dst);
+    CHECK_EQ(full.totalPackets, static_cast<uint64_t>(40));
+    CHECK(full.warnings.empty());
+
+    AppConnection c;
+    c.process = "tarayici.exe";
+    c.localPort = 40003;
+    c.local = IpAddr::v4(ip4("10.0.0.5").data());
+    s.attachProcesses({c}, {c.local});
+    CHECK_EQ(r->stats.conversations()[3].process, std::string("tarayici.exe"));
+    CHECK(r->stats.conversations()[4].process.empty());
+}
+
+TEST(conversation_direction_when_joined_midway)
+{
+    std::vector<Frame> f{tcpFrame(T0, "142.250.1.1", "10.0.0.5", 443, 50000, TCP_ACK, "x"),
+                         tcpFrame(T0 + 1, "10.0.0.5", "142.250.1.1", 50000, 443, TCP_ACK),
+                         tcpFrame(T0 + 2, "10.0.0.5", "142.250.1.1", 50001, 443, TCP_SYN)};
+    fs::path p = tmpFile("midway.pcap");
+    writePcap(p, f);
+    AnalysisResult r = analyzeFile(p);
+    CHECK_EQ(r.stats.conversations().size(), static_cast<size_t>(2));
+    for (const auto& c : r.stats.conversations())
+    {
+        CHECK_EQ(c.portB, static_cast<uint16_t>(443));
+        CHECK_EQ(c.a.toString(), std::string("10.0.0.5"));
+    }
+}
+
+TEST(scan_refuses_public_networks)
+{
+    NetInterface n;
+    IpAddr::parse("8.8.8.8", n.ipv4);
+    n.prefix = 24;
+    std::vector<LanDevice> out;
+    CHECK(!scanLan(n, {}, nullptr, out).empty());
+    CHECK(checkCommonPorts(n.ipv4, nullptr).empty());
+    CHECK(macIsRandomized(MacAddr{0x02, 0, 0, 0, 0, 1}));
+    CHECK(!macIsRandomized(MacAddr{0x00, 0x03, 0x93, 0, 0, 1}));
 }
 
 // ---------------------------------------------------------------- report ---

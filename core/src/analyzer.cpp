@@ -1,6 +1,8 @@
 #include "agk/analyzer.h"
 
+#include <algorithm>
 #include <chrono>
+#include <map>
 
 #include "agk/pcap_reader.h"
 
@@ -12,6 +14,99 @@ size_t AnalysisResult::alertCount(Severity s) const
     for (const auto& a : alerts)
         if (a.severity == s) ++n;
     return n;
+}
+
+PacketAnalyzer::PacketAnalyzer(AnalysisResult& result, const AnalysisOptions& opt)
+    : r_(result), opt_(opt), detector_(opt.detector)
+{
+    dopt_.extractCredentials = opt.extractCredentials;
+    dopt_.names = &names_;
+}
+
+void PacketAnalyzer::add(const RawPacket& raw)
+{
+    Packet p;
+    p.number = ++number_;
+    p.tsUs = raw.tsUs;
+    p.capLen = raw.capLen;
+    p.origLen = raw.origLen;
+    p.fileOffset = raw.fileOffset;
+
+    found_.clear();
+    names_.clear();
+    Decoder::decode(raw.data.data(), raw.capLen, raw.linkType, p, &found_, nullptr, dopt_);
+
+    r_.stats.add(p);
+    for (auto& n : names_)
+        if (r_.stats.names.size() < 200000) r_.stats.names[n.first] = std::move(n.second);
+    detector_.feed(p);
+    for (const Credential& c : found_)
+    {
+        detector_.feedCredential(c, p);
+        r_.credentials.push_back(c);
+    }
+    r_.totalPackets = number_;
+    if (r_.packets.size() < opt_.maxStoredPackets)
+        r_.packets.push_back(std::move(p));
+    else
+        r_.packetListTruncated = true;
+}
+
+LiveSession::LiveSession(const std::filesystem::path& file, const AnalysisOptions& opt)
+    : result_(std::make_shared<AnalysisResult>()), analyzer_(*result_, opt)
+{
+    result_->file = file;
+}
+
+size_t LiveSession::pump(int budgetMs)
+{
+    if (!open_)
+    {
+        std::error_code ec;
+        auto size = std::filesystem::file_size(result_->file, ec);
+        if (ec || size < 64 || !reader_.open(result_->file)) return 0;
+        reader_.setFollow(true);
+        open_ = true;
+    }
+    auto t0 = std::chrono::steady_clock::now();
+    size_t n = 0;
+    while (reader_.next(raw_))
+    {
+        analyzer_.add(raw_);
+        if ((++n & 255) == 0 && std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(budgetMs)) break;
+    }
+    result_->format = reader_.formatName();
+    result_->linkType = reader_.linkType();
+    result_->fileSize = reader_.fileSize();
+    return n;
+}
+
+void LiveSession::attachProcesses(const std::vector<AppConnection>& conns, const std::vector<IpAddr>& local)
+{
+    auto& cv = result_->stats.conversations();
+    for (; seenConversations_ < cv.size(); ++seenConversations_)
+        if (cv[seenConversations_].l4 == Proto::TCP || cv[seenConversations_].l4 == Proto::UDP)
+            unresolved_.push_back(seenConversations_);
+    if (unresolved_.empty()) return;
+    std::map<std::pair<int, uint16_t>, const AppConnection*> byPort;
+    for (const auto& c : conns)
+        if (!c.process.empty())
+        {
+            auto& slot = byPort[{static_cast<int>(c.l4), c.localPort}];
+            if (!slot || slot->remote.empty()) slot = &c;
+        }
+    std::vector<size_t> rest;
+    for (size_t i : unresolved_)
+    {
+        Conversation& c = cv[i];
+        const bool aLocal = std::find(local.begin(), local.end(), c.a) != local.end();
+        const bool bLocal = std::find(local.begin(), local.end(), c.b) != local.end();
+        if (!aLocal && !bLocal) continue; // bu bilgisayara ait değil
+        auto it = byPort.find({static_cast<int>(c.l4), aLocal ? c.portA : c.portB});
+        if (it != byPort.end()) c.process = it->second->process;
+        else if (rest.size() < 5000) rest.push_back(i);
+    }
+    unresolved_.swap(rest);
 }
 
 AnalysisResult analyzeFile(const std::filesystem::path& file, const AnalysisOptions& opt, const ProgressFn& progress,
@@ -31,15 +126,9 @@ AnalysisResult analyzeFile(const std::filesystem::path& file, const AnalysisOpti
     r.linkType = reader.linkType();
     r.fileSize = reader.fileSize();
 
-    Detector detector(opt.detector);
-    DecodeOptions dopt;
-    dopt.extractCredentials = opt.extractCredentials;
-
+    PacketAnalyzer analyzer(r, opt);
     RawPacket raw;
-    std::vector<Credential> found;
-    uint64_t lastReport = 0;
-    uint32_t number = 0;
-
+    uint64_t number = 0;
     while (reader.next(raw))
     {
         if (cancel && cancel->load(std::memory_order_relaxed))
@@ -47,32 +136,10 @@ AnalysisResult analyzeFile(const std::filesystem::path& file, const AnalysisOpti
             r.cancelled = true;
             break;
         }
-        Packet p;
-        p.number = ++number;
-        p.tsUs = raw.tsUs;
-        p.capLen = raw.capLen;
-        p.origLen = raw.origLen;
-        p.fileOffset = raw.fileOffset;
-
-        found.clear();
-        Decoder::decode(raw.data.data(), raw.capLen, raw.linkType, p, &found, nullptr, dopt);
-
-        r.stats.add(p);
-        detector.feed(p);
-        for (const Credential& c : found)
+        analyzer.add(raw);
+        ++number;
+        if (progress && (number & 4095) == 0)
         {
-            detector.feedCredential(c, p);
-            r.credentials.push_back(c);
-        }
-
-        if (r.packets.size() < opt.maxStoredPackets)
-            r.packets.push_back(std::move(p));
-        else
-            r.packetListTruncated = true;
-
-        if (progress && number - lastReport >= 4096)
-        {
-            lastReport = number;
             double frac = r.fileSize ? static_cast<double>(reader.position()) / static_cast<double>(r.fileSize) : 0.0;
             progress(frac, number);
         }
@@ -96,7 +163,7 @@ AnalysisResult analyzeFile(const std::filesystem::path& file, const AnalysisOpti
                              " paket konuşma tablosuna eklenmedi.");
     if (number == 0 && r.error.empty() && !r.cancelled) r.warnings.push_back("Dosyada paket bulunamadı.");
 
-    if (!r.cancelled) r.alerts = detector.finish();
+    if (!r.cancelled) analyzer.updateAlerts();
     if (progress) progress(1.0, number);
 
     r.elapsedSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

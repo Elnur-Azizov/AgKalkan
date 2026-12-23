@@ -170,9 +170,27 @@ void PacketModel::setResult(ResultPtr r)
         rows_.resize(result_->packets.size());
         for (size_t i = 0; i < rows_.size(); ++i) rows_[i] = static_cast<uint32_t>(i);
     }
+    filter_ = PacketFilter();
+    seen_ = rows_.size();
     sortColumn_ = ColNo;
     sortOrder_ = Qt::AscendingOrder;
     endResetModel();
+}
+
+void PacketModel::appendNew()
+{
+    if (!result_) return;
+    const auto& pk = result_->packets;
+    std::vector<uint32_t> add;
+    for (; seen_ < pk.size(); ++seen_)
+        if (filter_.empty() || filter_.match(pk[seen_])) add.push_back(static_cast<uint32_t>(seen_));
+    if (add.empty()) return;
+    const bool front = sortColumn_ == ColNo && sortOrder_ == Qt::DescendingOrder;
+    const int at = front ? 0 : static_cast<int>(rows_.size());
+    beginInsertRows({}, at, at + static_cast<int>(add.size()) - 1);
+    if (front) rows_.insert(rows_.begin(), add.rbegin(), add.rend());
+    else rows_.insert(rows_.end(), add.begin(), add.end());
+    endInsertRows();
 }
 
 bool PacketModel::setFilter(const QString& text, QString* error)
@@ -187,7 +205,9 @@ bool PacketModel::setFilter(const QString& text, QString* error)
         rows_.reserve(f.empty() ? pk.size() : pk.size() / 4);
         for (size_t i = 0; i < pk.size(); ++i)
             if (f.empty() || f.match(pk[i])) rows_.push_back(static_cast<uint32_t>(i));
+        seen_ = pk.size();
     }
+    filter_ = f;
     endResetModel();
     if (sortColumn_ != ColNo || sortOrder_ != Qt::AscendingOrder) sort(sortColumn_, sortOrder_);
     return true;
@@ -329,7 +349,8 @@ int AlertModel::columnCount(const QModelIndex& parent) const { return parent.isV
 const Alert* AlertModel::alertAt(int row) const
 {
     if (!result_ || row < 0 || row >= static_cast<int>(rows_.size())) return nullptr;
-    return &result_->alerts[rows_[static_cast<size_t>(row)]];
+    const size_t i = rows_[static_cast<size_t>(row)];
+    return i < result_->alerts.size() ? &result_->alerts[i] : nullptr;
 }
 
 QVariant AlertModel::data(const QModelIndex& index, int role) const
@@ -387,7 +408,8 @@ void ConversationModel::setFilter(const QString& text)
             {
                 const auto& c = cv[i];
                 std::string hay = c.a.toString() + " " + c.b.toString() + " " + std::to_string(c.portA) + " " +
-                                  std::to_string(c.portB) + " " + protoName(c.app) + " " + protoName(c.l4);
+                                  std::to_string(c.portB) + " " + protoName(c.app) + " " + protoName(c.l4) + " " + c.process +
+                                  " " + result_->stats.nameOf(c.a) + " " + result_->stats.nameOf(c.b);
                 if (!icontains(hay, needle)) continue;
             }
             rows_.push_back(static_cast<uint32_t>(i));
@@ -415,7 +437,13 @@ QVariant ConversationModel::data(const QModelIndex& index, int role) const
         switch (index.column())
         {
         case ColA: return endpointText(c->a, c->portA, c->l4);
-        case ColB: return endpointText(c->b, c->portB, c->l4);
+        case ColB:
+        {
+            const std::string name = result_->stats.nameOf(c->b);
+            if (name.empty()) return endpointText(c->b, c->portB, c->l4);
+            return c->portB ? QString("%1:%2").arg(s(name)).arg(c->portB) : s(name);
+        }
+        case ColApp: return c->process.empty() ? QString("-") : s(c->process);
         case ColProto:
         {
             QString app = QString::fromUtf8(protoName(c->app));
@@ -434,6 +462,7 @@ QVariant ConversationModel::data(const QModelIndex& index, int role) const
         case ColDuration: return s(formatDuration(c->lastTsUs - c->firstTsUs));
         }
     }
+    if (role == Qt::ToolTipRole && index.column() == ColB) return endpointText(c->b, c->portB, c->l4);
     if (role == Qt::TextAlignmentRole && index.column() >= ColPackets)
         return QVariant(Qt::AlignRight | Qt::AlignVCenter);
     return {};
@@ -442,7 +471,7 @@ QVariant ConversationModel::data(const QModelIndex& index, int role) const
 QVariant ConversationModel::headerData(int section, Qt::Orientation o, int role) const
 {
     if (o != Qt::Horizontal || role != Qt::DisplayRole) return {};
-    static const char* names[] = {"Uç A", "Uç B", "Protokol", "Paket", "Veri", "A → B", "B → A", "Başlangıç (sn)", "Süre"};
+    static const char* names[] = {"Başlatan", "Karşı taraf", "Uygulama", "Protokol", "Paket", "Veri", "A → B", "B → A", "Başlangıç (sn)", "Süre"};
     return QString::fromUtf8(names[section]);
 }
 
@@ -469,6 +498,7 @@ void ConversationModel::sort(int column, Qt::SortOrder order)
     auto cmp = [&](uint32_t a, uint32_t b) -> bool {
         if (column == ColA) return cv[a].a < cv[b].a;
         if (column == ColB) return cv[a].b < cv[b].b;
+        if (column == ColApp) return cv[a].process < cv[b].process;
         if (column == ColProto) return std::strcmp(protoName(cv[a].app), protoName(cv[b].app)) < 0;
         return key(a) < key(b);
     };

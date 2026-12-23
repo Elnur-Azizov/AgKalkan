@@ -24,13 +24,18 @@ if exist dist rmdir /s /q dist
 mkdir dist
 copy out\build\release\gui\AgKalkan.exe dist\ >nul
 copy out\build\release\agkalkan-cli.exe dist\ >nul
+copy data\oui.txt dist\ >nul
 copy LICENSE dist\LICENSE.txt >nul
+copy THIRD_PARTY.md dist\ >nul
 "%QTDIR%\bin\windeployqt.exe" --release --no-translations --no-opengl-sw dist\AgKalkan.exe || exit /b 1
 
 rem Visual C++ calisma zamani DLL'leri (hedef bilgisayarda kurulu olmayabilir)
 if exist dist\vc_redist.x64.exe del dist\vc_redist.x64.exe
 for /d %%d in ("%VCToolsRedistDir%x64\Microsoft.VC*.CRT") do copy "%%d\*.dll" dist\ >nul
 if not exist dist\vcruntime140.dll echo [UYARI] Visual C++ calisma zamani DLL'leri kopyalanamadi.
+
+if not exist packaging\Output mkdir packaging\Output
+powershell -NoProfile -Command "Compress-Archive -Force -Path dist\* -DestinationPath packaging\Output\AgKalkan-3.0.0-tasinabilir.zip" || exit /b 1
 
 set ISCC="%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if exist %ISCC% (
