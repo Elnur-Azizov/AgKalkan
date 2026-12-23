@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QFontDatabase>
 #include <QLabel>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -59,7 +60,7 @@ MetricTile::MetricTile(const QString& label, QWidget* parent) : QFrame(parent)
     auto* l = new QVBoxLayout(this);
     l->setContentsMargins(16, 12, 16, 14);
     l->setSpacing(2);
-    auto* k = new QLabel(label.toUpper(), this);
+    auto* k = new QLabel(QLocale(QLocale::Turkish).toUpper(label), this);
     k->setObjectName("MetricLabel");
     value_ = new QLabel("-", this);
     value_->setObjectName("MetricValue");

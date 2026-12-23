@@ -2,7 +2,6 @@ name: Windows kurulum dosyası
 
 on:
   push:
-    branches: [kurulum]
     tags: ['v*']
   workflow_dispatch:
 
